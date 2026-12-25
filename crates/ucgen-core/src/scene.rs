@@ -140,6 +140,7 @@ pub struct Scene {
     materials: Vec<Material>,
     structure_version: u64,
     material_version: u64,
+    world_version: u64,
     handles: Vec<Handle>,
     free: Vec<u32>,
     slots: Vec<Slot>,
@@ -293,6 +294,7 @@ impl Scene {
         self.worlds.truncate(dst);
         self.meshes.truncate(dst);
         self.dirty.truncate(dst);
+        self.ranges.clear(); // slotlar kaydı, eski aralıklar geçersiz
         self.structure_version += 1;
         Ok(n - dst)
     }
@@ -331,6 +333,7 @@ impl Scene {
 
     fn sort_by_depth(&mut self, moved: usize, depth: usize) {
         let n = self.len();
+        self.ranges.clear(); // slotlar kayacak, eski aralıklar geçersiz
         let mut dest = vec![0; n];
         let mut offsets = vec![0; n];
         // Ebeveyni daha ileride olan tek düğümün derinliği döngü denetiminden biliniyor.
@@ -426,10 +429,11 @@ impl Scene {
 
     /// Kirli düğümlerin ve altlarının dünya matrisini yeniler, `dirty_ranges`'i yazar. Kare başına bir kez.
     pub fn update(&mut self) -> UpdateStats {
-        self.ranges.clear();
         if self.dirty_count == 0 {
             return UpdateStats::default();
         }
+        self.ranges.clear();
+        self.world_version += 1;
         let mut recomputed = 0;
         for (i, node) in self.slots.iter().enumerate() {
             let parent = node.parent;
@@ -478,13 +482,17 @@ impl Scene {
     pub fn mesh_refs(&self) -> &[MeshRef] {
         &self.meshes
     }
-    /// Son `update`'in değiştirdiği slot aralıkları: artan, ayrık; arası 64 slottan yakın aralıklar birleşik.
+    /// `world_version`'ı artıran son `update`'in değiştirdiği slot aralıkları: artan, ayrık; arası 64 slottan yakın aralıklar birleşik.
     pub fn dirty_ranges(&self) -> &[Range<u32>] {
         &self.ranges
     }
     /// Düğüm ekleme/silme/taşıma, görünürlük ve geometri eklemede artar. Artınca çizici her şeyi yeniden yükler.
     pub fn structure_version(&self) -> u64 {
         self.structure_version
+    }
+    /// Dünya matrisi değiştiren her `update`'te bir artar. Çizici bir adımdan fazla geride kaldıysa `dirty_ranges` yetmez.
+    pub fn world_version(&self) -> u64 {
+        self.world_version
     }
     pub fn material_version(&self) -> u64 {
         self.material_version

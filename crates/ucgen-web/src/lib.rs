@@ -1,6 +1,6 @@
 //! Tarayıcı bağlayıcısı: `bench/web/ucgen.html` bunu yükler. Sahne verisi JS'ten gelir, böylece three.js ile birebir aynıdır.
 #![cfg(target_arch = "wasm32")]
-use ucgen_core::{Geometry, Light, Material, NodeId, PerspectiveCamera, Scene, Transform, glam::{Quat, Vec3}, hex};
+use ucgen_core::{Geometry, Light, Material, NodeId, PerspectiveCamera, Scene, Transform, glam::{Quat, Vec3}, material::hex};
 use ucgen_render::{Renderer, required_limits};
 use wasm_bindgen::prelude::*;
 
@@ -40,7 +40,7 @@ impl App {
             let t = Transform { position: Vec3::new(o[0], o[1], o[2]), rotation: rotation(o, 0.0), scale: Vec3::ONE };
             scene.add_mesh(None, t, geos[o[6] as usize], mats[o[7] as usize])
         }).collect();
-        let camera = PerspectiveCamera::new(60.0, width as f32 / height as f32, 0.1, side * 3.0);
+        let camera = PerspectiveCamera { target: Vec3::ZERO, ..PerspectiveCamera::new(60.0, width as f32 / height as f32, 0.1, side * 3.0) };
         Ok(App { device, queue, surface, config, renderer, scene, camera, ids, data, dynamic, draws: 0, uploaded: 0.0 })
     }
 

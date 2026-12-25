@@ -204,7 +204,13 @@ fn ranges_merge_only_gaps_below_64() {
     assert_eq!(scene.update().recomputed, 4);
     assert_eq!(scene.dirty_ranges(), &[0..65, 129..130, 194..195]);
     assert_eq!(scene.worlds()[129].rows[0][3], 3.);
+    // Boş update sürümü artırmaz; çizilmemiş son aralıklar durur.
+    let version = scene.world_version();
     assert_eq!(scene.update().recomputed, 0);
+    assert_eq!(scene.world_version(), version);
+    assert_eq!(scene.dirty_ranges(), &[0..65, 129..130, 194..195]);
+    // Slotlar kayınca eski aralıklar silinir.
+    scene.remove(ids[0]).unwrap();
     assert!(scene.dirty_ranges().is_empty());
 }
 
