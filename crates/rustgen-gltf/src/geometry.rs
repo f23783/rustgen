@@ -1,0 +1,264 @@
+use crate::{Error, invalid};
+use gltf::{
+    Accessor, Primitive, Semantic,
+    accessor::{DataType, Dimensions},
+    mesh::Mode,
+};
+use rustgen_core::{Geometry, Vertex, VertexExt};
+
+pub(super) fn views<'a>(
+    model: &gltf::Document,
+    buffers: &'a [Vec<u8>],
+) -> Result<Vec<&'a [u8]>, Error> {
+    model
+        .views()
+        .map(|v| {
+            buffers[v.buffer().index()]
+                .get(v.offset()..)
+                .and_then(|b| b.get(..v.length()))
+                .ok_or_else(|| invalid("bufferView tampon dışında"))
+        })
+        .collect()
+}
+
+// count * stride yerine son elemanın bittiği baytı denetle. Son satırın
+// sonunda dolgu olması gerekmez.
+fn rows(
+    bytes: &[u8],
+    offset: usize,
+    count: usize,
+    stride: usize,
+    size: usize,
+) -> Result<std::slice::Chunks<'_, u8>, Error> {
+    let end = count
+        .checked_sub(1)
+        .and_then(|n| n.checked_mul(stride))
+        .and_then(|n| n.checked_add(size))
+        .filter(|_| stride >= size);
+    let data = end
+        .and_then(|len| bytes.get(offset..)?.get(..len))
+        .ok_or_else(|| invalid("Erişimci bufferView dışında"))?;
+    Ok(data.chunks(stride))
+}
+
+fn unsigned(bytes: &[u8]) -> u32 {
+    let mut word = [0; 4];
+    word[..bytes.len()].copy_from_slice(bytes);
+    u32::from_le_bytes(word)
+}
+
+// Bir erişimci için geçici, genişletilmiş tampon ayırmadan önce tabanı,
+// ardından seyrek değişiklikleri aynı hedefe yaz.
+fn visit(
+    a: &Accessor<'_>,
+    views: &[&[u8]],
+    mut write: impl FnMut(usize, &[u8]) -> Result<(), Error>,
+    check_only: bool,
+) -> Result<(), Error> {
+    let size = a.size();
+    if a.count() == 0 || a.count() > u32::MAX as usize {
+        return Err(invalid("Erişimci sayısı"));
+    }
+    if let Some(v) = a.view() {
+        let base = rows(
+            views[v.index()],
+            a.offset(),
+            a.count(),
+            v.stride().unwrap_or(size),
+            size,
+        )?;
+        if !check_only {
+            for (i, row) in base.enumerate() {
+                write(i, &row[..size])?;
+            }
+        }
+    } else if a.offset() != 0 || a.count() > 1 << 20 {
+        return Err(invalid("Tabansız erişimci boyutu veya konumu"));
+    }
+    if let Some(s) = a.sparse() {
+        if s.count() > a.count() {
+            return Err(invalid("Sparse sayısı"));
+        }
+        let idx = s.indices();
+        let val = s.values();
+        let width = idx.index_type().size();
+        let keys = rows(
+            views[idx.view().index()],
+            idx.offset(),
+            s.count(),
+            width,
+            width,
+        )?;
+        let values = rows(
+            views[val.view().index()],
+            val.offset(),
+            s.count(),
+            size,
+            size,
+        )?;
+        let mut last = None;
+        for (key, row) in keys.zip(values) {
+            let i = unsigned(key) as usize;
+            if i >= a.count() || last.is_some_and(|prev| i <= prev) {
+                return Err(invalid("Sparse dizini"));
+            }
+            last = Some(i);
+            if !check_only {
+                write(i, row)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn validate(a: &Accessor<'_>, views: &[&[u8]]) -> Result<(), Error> {
+    visit(a, views, |_, _| Ok(()), true)
+}
+
+fn component(bytes: &[u8], ty: DataType, normalized: bool) -> f32 {
+    use DataType::*;
+    let n = unsigned(bytes);
+    let (x, scale) = match ty {
+        I8 => (n as i8 as f32, 127.),
+        U8 => (n as f32, 255.),
+        I16 => (n as i16 as f32, 32767.),
+        U16 => (n as f32, 65535.),
+        U32 => (n as f32, u32::MAX as f32),
+        F32 => return f32::from_bits(n),
+    };
+    if normalized { (x / scale).max(-1.) } else { x }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(super) struct Attributes {
+    pub tangent: bool,
+    pub color: bool,
+    pub flat: bool,
+}
+
+impl Attributes {
+    pub fn of(p: &Primitive<'_>) -> Self {
+        Self {
+            tangent: p.get(&Semantic::Tangents).is_some(),
+            color: p.get(&Semantic::Colors(0)).is_some(),
+            flat: p.get(&Semantic::Normals).is_none(),
+        }
+    }
+}
+
+pub(super) fn build(
+    p: &Primitive<'_>,
+    views: &[&[u8]],
+    budget: &mut usize,
+) -> Result<Geometry, Error> {
+    use Dimensions::*;
+    use Semantic::*;
+    let count = p
+        .get(&Positions)
+        .ok_or_else(|| invalid("POSITION eksik"))?
+        .count();
+    let features = Attributes::of(p);
+    let extended = features.color || features.tangent || p.get(&TexCoords(1)).is_some();
+    let n = p.indices().map_or(count, |a| a.count());
+    if n < 3 || (p.mode() == Mode::Triangles && !n.is_multiple_of(3)) {
+        return Err(invalid("Üçgen indeks sayısı"));
+    }
+    let vertex_bytes = size_of::<Vertex>() + if extended { size_of::<VertexExt>() } else { 0 };
+    let index_bytes = if p.mode() == Mode::Triangles { 4 } else { 16 };
+    *budget = count
+        .checked_mul(vertex_bytes)
+        .and_then(|b| budget.checked_sub(b))
+        .and_then(|left| left.checked_sub(n.checked_mul(index_bytes)?))
+        .ok_or_else(|| invalid("Geometri bellek sınırı"))?;
+    let mut vertices = vec![
+        Vertex {
+            position: [0.; 3],
+            normal: [0.; 3],
+            uv: [0.; 2]
+        };
+        count
+    ];
+    let mut ext = vec![VertexExt::default(); if extended { count } else { 0 }];
+    for (semantic, a) in p.attributes() {
+        let dims = match semantic {
+            Positions | Normals => Vec3,
+            TexCoords(0 | 1) => Vec2,
+            Tangents => Vec4,
+            Colors(0) if a.dimensions() == Vec3 => Vec3,
+            Colors(0) => Vec4,
+            _ => continue,
+        };
+        if a.count() != count || a.dimensions() != dims {
+            return Err(invalid("Köşe niteliği boyutu"));
+        }
+        if semantic == Colors(0) && a.view().is_none() {
+            for v in &mut ext {
+                v.color[..dims.multiplicity()].fill(0.);
+            }
+        }
+        let ty = a.data_type();
+        visit(
+            &a,
+            views,
+            |i, row| {
+                let dest: &mut [f32] = match semantic {
+                    Positions => &mut vertices[i].position,
+                    Normals => &mut vertices[i].normal,
+                    TexCoords(0) => &mut vertices[i].uv,
+                    TexCoords(1) => &mut ext[i].uv1,
+                    Tangents => &mut ext[i].tangent,
+                    Colors(0) => &mut ext[i].color,
+                    _ => unreachable!(),
+                };
+                for (x, bytes) in dest.iter_mut().zip(row.chunks_exact(ty.size())) {
+                    *x = component(bytes, ty, a.normalized());
+                    if !x.is_finite() {
+                        return Err(invalid("Sonlu olmayan köşe"));
+                    }
+                }
+                Ok(())
+            },
+            false,
+        )?;
+    }
+    let mut indices = if let Some(a) = p.indices() {
+        if a.dimensions() != Scalar
+            || a.normalized()
+            || !matches!(a.data_type(), DataType::U8 | DataType::U16 | DataType::U32)
+        {
+            return Err(invalid("İndeks türü"));
+        }
+        let mut data = vec![0; n];
+        visit(
+            &a,
+            views,
+            |i, bytes| {
+                data[i] = unsigned(bytes);
+                Ok(())
+            },
+            false,
+        )?;
+        if data.iter().any(|&i| i as usize >= count) {
+            return Err(invalid("İndeks köşe dışında"));
+        }
+        data
+    } else {
+        (0..count as u32).collect()
+    };
+    if p.mode() != Mode::Triangles {
+        let mut triangles = Vec::with_capacity((n - 2) * 3);
+        for (i, tri) in indices.windows(3).enumerate() {
+            if p.mode() == Mode::TriangleFan {
+                triangles.extend([indices[0], tri[1], tri[2]]);
+            } else if i % 2 == 0 {
+                triangles.extend_from_slice(tri);
+            } else {
+                triangles.extend([tri[2], tri[1], tri[0]]);
+            }
+        }
+        indices = triangles;
+    }
+    let mut geometry = Geometry::new(vertices, indices);
+    geometry.ext = ext;
+    Ok(geometry)
+}

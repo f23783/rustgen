@@ -787,6 +787,53 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
 
 [[package]]
+name = "rustgen-core"
+version = "0.3.0"
+dependencies = [
+ "bytemuck",
+ "glam",
+]
+
+[[package]]
+name = "rustgen-gltf"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "glam",
+ "gltf",
+ "image",
+ "rustgen-core",
+ "serde_json",
+]
+
+[[package]]
+name = "rustgen-render"
+version = "0.3.0"
+dependencies = [
+ "bytemuck",
+ "glam",
+ "image",
+ "pollster",
+ "rustgen-core",
+ "wgpu",
+]
+
+[[package]]
+name = "rustgen-web"
+version = "0.3.0"
+dependencies = [
+ "glam",
+ "js-sys",
+ "rustgen-core",
+ "rustgen-gltf",
+ "rustgen-render",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+]
+
+[[package]]
 name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -932,53 +979,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
 dependencies = [
  "pin-project-lite",
-]
-
-[[package]]
-name = "ucgen-core"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "glam",
-]
-
-[[package]]
-name = "ucgen-gltf"
-version = "0.1.0"
-dependencies = [
- "base64",
- "glam",
- "gltf",
- "image",
- "serde_json",
- "ucgen-core",
-]
-
-[[package]]
-name = "ucgen-render"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "glam",
- "image",
- "pollster",
- "ucgen-core",
- "wgpu",
-]
-
-[[package]]
-name = "ucgen-web"
-version = "0.1.0"
-dependencies = [
- "glam",
- "js-sys",
- "ucgen-core",
- "ucgen-gltf",
- "ucgen-render",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "wgpu",
 ]
 
 [[package]]

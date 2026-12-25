@@ -1,11 +1,11 @@
-# Handoff — Astra / ucgen-render
+# Handoff — Astra / rustgen-render
 Bu dosya tek kaynaktır. Baştan sona oku. Burada yazmayan bir algoritma seçme; sapma gerekiyorsa uygulama, raporda yaz.
 
 ## Görev
-`crates/ucgen-render` içinde wgpu 31 ile GPU'nun yönettiği çizici. `ucgen-core`'un genel arayüzünü kullan (`crates/ucgen-core/src/*.rs`; gövdelerini şu an başka bir şerit dolduruyor, imzalar sabit).
-- OWNS: `crates/ucgen-render/**`
-- DOKUNMA: `crates/ucgen-core/**`, `crates/ucgen-web/**`, kök `Cargo.toml`, `bench/**`, `docs/**`, `.lean-algo/**`. git komutu çalıştırma. Yeni bağımlılık yok. Ağ yok.
-- Komutlar: `CARGO_TARGET_DIR=target/lane-render nice -n 15 cargo check -p ucgen-render --all-targets --offline -j 6`; ayrıca `--target wasm32-unknown-unknown` ile `cargo check -p ucgen-render --lib` geçmeli.
+`crates/rustgen-render` içinde wgpu 31 ile GPU'nun yönettiği çizici. `rustgen-core`'un genel arayüzünü kullan (`crates/rustgen-core/src/*.rs`; gövdelerini şu an başka bir şerit dolduruyor, imzalar sabit).
+- OWNS: `crates/rustgen-render/**`
+- DOKUNMA: `crates/rustgen-core/**`, `crates/rustgen-web/**`, kök `Cargo.toml`, `bench/**`, `docs/**`, `.lean-algo/**`. git komutu çalıştırma. Yeni bağımlılık yok. Ağ yok.
+- Komutlar: `CARGO_TARGET_DIR=target/lane-render nice -n 15 cargo check -p rustgen-render --all-targets --offline -j 6`; ayrıca `--target wasm32-unknown-unknown` ile `cargo check -p rustgen-render --lib` geçmeli.
 - wgpu 31 API'sini hatırdan yazma: `~/.cargo/registry/src/*/wgpu-31.0.1` ve `wgpu-types-31*` kaynağına bak.
 
 ## Genel arayüz (sabit)
@@ -45,7 +45,7 @@ Işıklar küçük bir tamponda, dizi uzunluğu sınırı yok.
 ## Sınama
 - `tests/wgsl.rs`: shader modülleri wgpu'nun yeniden dışa verdiği naga ile çözümlenip doğrulanır (GPU istemez); yeniden dışa verilmiyorsa bu testi atla ve raporda yaz.
 - `tests/gpu.rs`: gerçek bağdaştırıcı ister. Yoksa **sessizce geçme**: `panic!("GPU yok")`. Kum havuzunda GPU görünmeyebilir; o zaman bu testleri yaz, derlendiğini göster, çalışmadığını açıkça raporla. İçerik: (a) `read_visible_count` = CPU'da `Frustum::intersects_sphere` ile sayılan, 20000 rastgele mesh, 5 kamera; (b) farklı malzemeli 1000 aynı geometri → 1 çizim; (c) değişiklik yoksa ikinci karede düğüm verisi yüklenmez, tek düğüm oynayınca en fazla birkaç yüz bayt; (d) mesh silince/ekleyince/gizleyince sayı doğru; (e) ölçeklenmiş ve döndürülmüş küpün doğru yerde çizildiğini piksel okuyarak doğrula; (f) boş sahne arka plan rengini verir.
-- `examples/shot.rs`: `cargo run --release -p ucgen-render --example shot -- <n> <t> <çıktı.png>`; `bench/web/scene.js` ve `bench/web/three.html`'deki sahnenin birebir aynısı (aynı LCG, konum, Euler XYZ açıları, geometriler, 8 malzeme, ışıklar, arka plan, `cameraAt(t)`), 1280×720.
+- `examples/shot.rs`: `cargo run --release -p rustgen-render --example shot -- <n> <t> <çıktı.png>`; `bench/web/scene.js` ve `bench/web/three.html`'deki sahnenin birebir aynısı (aynı LCG, konum, Euler XYZ açıları, geometriler, 8 malzeme, ışıklar, arka plan, `cameraAt(t)`), 1280×720.
 
 ## Kabul
 İki `cargo check` de temiz, clippy uyarısız, `todo!()` yok, sahte uygulama yok.

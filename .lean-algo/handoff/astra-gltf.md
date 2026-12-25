@@ -1,10 +1,10 @@
-# Handoff — Astra / ucgen-gltf
+# Handoff — Astra / rustgen-gltf
 Bu dosya tek kaynaktır. Sapma gerekiyorsa uygulama, raporda yaz.
 
-`crates/ucgen-gltf/src/lib.rs` iskeletindeki `todo!()`ları doldur. **Genel imzalar sabit.** Modüllere bölebilirsin.
-- OWNS: `crates/ucgen-gltf/**`
-- DOKUNMA: diğer bütün crate'ler (`ucgen-render`'da başka şerit çalışıyor), kök `Cargo.toml`, `bench/**`, `docs/**`, `.lean-algo/**`. git yok, ağ yok. Bağımlılıklar `Cargo.toml`'dakiler (`gltf` 1.4.1, `image`, `base64`); başkasını ekleme. API'yi `~/.cargo/registry/src/*/gltf-1.4.1`'den oku.
-- `CARGO_TARGET_DIR=target/lane-gltf nice -n 15 cargo test -p ucgen-gltf --offline -j 6`; clippy temiz; `cargo check -p ucgen-gltf --no-default-features` ve `--target wasm32-unknown-unknown` geçer.
+`crates/rustgen-gltf/src/lib.rs` iskeletindeki `todo!()`ları doldur. **Genel imzalar sabit.** Modüllere bölebilirsin.
+- OWNS: `crates/rustgen-gltf/**`
+- DOKUNMA: diğer bütün crate'ler (`rustgen-render`'da başka şerit çalışıyor), kök `Cargo.toml`, `bench/**`, `docs/**`, `.lean-algo/**`. git yok, ağ yok. Bağımlılıklar `Cargo.toml`'dakiler (`gltf` 1.4.1, `image`, `base64`); başkasını ekleme. API'yi `~/.cargo/registry/src/*/gltf-1.4.1`'den oku.
+- `CARGO_TARGET_DIR=target/lane-gltf nice -n 15 cargo test -p rustgen-gltf --offline -j 6`; clippy temiz; `cargo check -p rustgen-gltf --no-default-features` ve `--target wasm32-unknown-unknown` geçer.
 
 ## Davranış ölçütü
 `bench/web/node_modules/three/examples/jsm/loaders/GLTFLoader.js` (r188). Aynı dosyada aynı sahneyi kurmalı; hatırdan yazma, kaynağı oku.

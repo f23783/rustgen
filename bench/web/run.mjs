@@ -4,7 +4,7 @@ const root = import.meta.dirname, args = process.argv.slice(2), shot = args.find
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
 const srv = http.createServer((q, s) => { const u = path.normalize(new URL(q.url, 'http://x').pathname), f = path.join(root, u.endsWith('.glb') ? '../models' : '', u); fs.readFile(f, (e, b) => { s.writeHead(e ? 404 : 200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' }); s.end(b); }); }).listen(0, '127.0.0.1');
 await new Promise(r => srv.once('listening', r)); const port = srv.address().port, sleep = ms => new Promise(r => setTimeout(r, ms));
-const dsp = ':' + (90 + process.pid % 400), prof = fs.mkdtempSync(path.join(os.tmpdir(), 'ucgen-'));
+const dsp = ':' + (90 + process.pid % 400), prof = fs.mkdtempSync(path.join(os.tmpdir(), 'rustgen-'));
 const env = { ...process.env, DISPLAY: dsp }; delete env.WAYLAND_DISPLAY;
 const x = spawn('Xvfb', [dsp, '-screen', '0', '1400x900x24'], { stdio: 'ignore' }); await sleep(700);
 const c = spawn('chromium', ['--ozone-platform=x11', '--user-data-dir=' + prof, '--remote-debugging-port=0', '--no-first-run', '--enable-unsafe-webgpu', '--enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan', '--use-angle=vulkan', '--ignore-gpu-blocklist', '--disable-gpu-vsync', '--disable-frame-rate-limit', '--disable-background-timer-throttling', '--window-size=1380,860', 'about:blank'], { env, stdio: 'ignore', detached: true });
@@ -18,7 +18,7 @@ try {
   const ev = async e => (await cdp('Runtime.evaluate', { expression: e, awaitPromise: true, returnByValue: true }))?.result?.value;
   console.error('GPU:', await ev(`(async()=>{const a=await navigator.gpu?.requestAdapter();const g=document.createElement('canvas').getContext('webgl2');const x=g?.getExtension('WEBGL_debug_renderer_info');return JSON.stringify({webgpu:a?.info?.vendor+' '+a?.info?.architecture+' '+a?.info?.description,features:a?[...a.features].filter(f=>/indirect|subgroup|timestamp/.test(f)):0,webgl:g?.getParameter(x.UNMASKED_RENDERER_WEBGL)})})()`));
   for (const j of jobs) {
-    const [engine, mode, n, shadow = ''] = j.split(':'), model = n.startsWith('@') ? n.slice(1) : null, page = (model ? 'model-' : '') + (engine.startsWith('ucgen') ? 'ucgen.html' : 'three.html');
+    const [engine, mode, n, shadow = ''] = j.split(':'), model = n.startsWith('@') ? n.slice(1) : null, page = (model ? 'model-' : '') + (engine.startsWith('rustgen') ? 'rustgen.html' : 'three.html');
     await cdp('Page.navigate', { url: `http://127.0.0.1:${port}/${page}?engine=${engine}&mode=${mode}&${model ? 'model=' + model : 'n=' + n}${shadow && '&shadow=' + shadow}${args.includes('--hizli') ? '&hizli' : ''}` });
     let r; for (let i = 0; i < 240 && !r; i++) { await sleep(250); r = await ev('window.RESULT && JSON.stringify(window.RESULT)'); }
     console.log(r ? (shadow ? r.replace('{', `{"shadow":"${shadow}",`) : r) : JSON.stringify({ engine, mode, n, shadow, error: 'zaman aşımı 60 sn' }));

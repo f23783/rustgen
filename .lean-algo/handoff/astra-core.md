@@ -1,11 +1,11 @@
-# Handoff — Astra / ucgen-core
+# Handoff — Astra / rustgen-core
 Bu dosya tek kaynaktır. Baştan sona oku. Burada yazmayan bir algoritma ya da veri yapısı seçme; sapma gerekiyorsa uygulama, raporda yaz.
 
 ## Görev
-`crates/ucgen-core/src/*.rs` iskeletindeki bütün `todo!()`ları doldur. **Genel imzaları, alan adlarını ve `repr(C)` düzenlerini değiştirme**: yanındaki şerit aynı anda bunlara karşı yazıyor. İmzalar her an derlenir kalsın. Özel alan ve özel fonksiyon ekleyebilirsin.
-- OWNS: `crates/ucgen-core/**`
-- DOKUNMA: `crates/ucgen-render/**` (başka şerit), `crates/ucgen-web/**`, kök `Cargo.toml`, `bench/**`, `docs/**`, `.lean-algo/**`. git komutu çalıştırma. Yeni bağımlılık yok. Ağ yok.
-- Komutlar: `CARGO_TARGET_DIR=target/lane-core nice -n 15 cargo test -p ucgen-core --offline -j 6`
+`crates/rustgen-core/src/*.rs` iskeletindeki bütün `todo!()`ları doldur. **Genel imzaları, alan adlarını ve `repr(C)` düzenlerini değiştirme**: yanındaki şerit aynı anda bunlara karşı yazıyor. İmzalar her an derlenir kalsın. Özel alan ve özel fonksiyon ekleyebilirsin.
+- OWNS: `crates/rustgen-core/**`
+- DOKUNMA: `crates/rustgen-render/**` (başka şerit), `crates/rustgen-web/**`, kök `Cargo.toml`, `bench/**`, `docs/**`, `.lean-algo/**`. git komutu çalıştırma. Yeni bağımlılık yok. Ağ yok.
+- Komutlar: `CARGO_TARGET_DIR=target/lane-core nice -n 15 cargo test -p rustgen-core --offline -j 6`
 
 ## A1 — dünya matrisi yayılımı (`Scene::update`)
 - Problem: n ∈ [0, 1e6] düğümlük orman, bir kısmı kirli. Kirli olanların ve bütün altlarının dünya matrisi yenilenir.
@@ -29,7 +29,7 @@ Bu dosya tek kaynaktır. Baştan sona oku. Burada yazmayan bir algoritma ya da v
 - `hex`: three.js'in sRGB→doğrusal dönüşümü.
 
 ## Ölçüm sözleşmesi (`benches/world.rs`, harness=false)
-`cargo bench -p ucgen-core --features ops-counter` → yukarıdaki orman için n = 1000, 10000, 100000, 1000000; her n için en az 7 tekrar + 1 ısınma, ortanca; satır başına `{"n":..,"ops":..,"ns":..}`. `ops` = `UpdateStats.recomputed`. Girdi üretimi süreye girmez.
+`cargo bench -p rustgen-core --features ops-counter` → yukarıdaki orman için n = 1000, 10000, 100000, 1000000; her n için en az 7 tekrar + 1 ısınma, ortanca; satır başına `{"n":..,"ops":..,"ns":..}`. `ops` = `UpdateStats.recomputed`. Girdi üretimi süreye girmez.
 Ardından stderr'e: düz 100000 düğüm, hepsi kirli, ortanca ms. Toplam koşu 20 saniyeyi geçmesin.
 
 ## Kabul

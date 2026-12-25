@@ -6,7 +6,7 @@ from PIL import Image
 
 class Glb:
     def __init__(s):
-        s.bin = bytearray(); s.j = dict(asset=dict(version='2.0', generator='ucgen uret.py'), scene=0, scenes=[dict(nodes=[])], nodes=[], meshes=[], materials=[], accessors=[], bufferViews=[], images=[], textures=[], samplers=[dict(magFilter=9729, minFilter=9987)], extensionsUsed=[])
+        s.bin = bytearray(); s.j = dict(asset=dict(version='2.0', generator='rustgen uret.py'), scene=0, scenes=[dict(nodes=[])], nodes=[], meshes=[], materials=[], accessors=[], bufferViews=[], images=[], textures=[], samplers=[dict(magFilter=9729, minFilter=9987)], extensionsUsed=[])
     def view(s, b, target=None):
         while len(s.bin) % 4: s.bin.append(0)
         v = dict(buffer=0, byteOffset=len(s.bin), byteLength=len(b)); s.bin += b

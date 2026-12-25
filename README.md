@@ -1,4 +1,4 @@
-# ucgen
+# rustgen
 
 three.js'in sahne modeli (Scene, Mesh, Material, Camera), Rust'ta ve GPU'nun yönettiği bir çiziciyle. Tarayıcıda WebGPU (wasm, gzip 150 KB; glTF okuyucusuyla 534 KB), masaüstünde Vulkan/Metal/DX12.
 Kullanıcı ayrı mesh'ler ekler; birleştirme, görünürlük testi ve yükleme motorun işidir.
@@ -7,7 +7,7 @@ Kullanıcı ayrı mesh'ler ekler; birleştirme, görünürlük testi ve yükleme
 RTX 4060 Laptop, Ryzen 7 7435HS, Chromium 159, three.js r188, 1280×720. Aynı sahne: 4 geometri, 8 PBR malzeme, 2 ışık.
 Kare süresi ms, düşük iyi. "En iyi elle ayar": BatchedMesh; WebGPU/WebGL ve sıralama/ayıklama açık-kapalı seçeneklerinin ölçülen en hızlısı.
 
-| Sahne | ucgen | three.js WebGPU mesh | three.js WebGL mesh | three.js en iyi elle ayar | ona göre |
+| Sahne | rustgen | three.js WebGPU mesh | three.js WebGL mesh | three.js en iyi elle ayar | ona göre |
 |---|---|---|---|---|---|
 | 10 bin, hepsi dönüyor | 1,9–2,1 | 37,4 | 12,2 | 3,7 (sıralama açık) | ~1,8× |
 | 50 bin, hepsi dönüyor | 4,0–4,4 | 177,5 | 62,5 | 18,6 | ~4,3× |
@@ -19,20 +19,20 @@ Görüntü three.js ile eş: ortalama fark ≤ 0,034/255, piksellerin en çok %0
 ### Çok geometrili glTF sahnesi (v0.2)
 2000 farklı geometri, 8 dokulu malzeme (renk, pürüz-metal, normal haritası). Kare süresi ms:
 
-| Sahne | ucgen | three.js WebGPU mesh | three.js WebGL mesh | WebGPU BatchedMesh | WebGL BatchedMesh, sıralama kapalı |
+| Sahne | rustgen | three.js WebGPU mesh | three.js WebGL mesh | WebGPU BatchedMesh | WebGL BatchedMesh, sıralama kapalı |
 |---|---|---|---|---|---|
 | Yalnız kamera | 1,8 | 7,3 | 4,1 | 1,5 | **0,39** |
 | Hepsi dönüyor | 1,8–2,0 | 11,6 | 5,4 | 1,8 | **0,70** |
 | Ana iş parçacığı, dönüyor | **0,14–0,16** | 11,1 | 5,1 | 1,0 | 0,54 |
 
-**Burada en hızlı kare elle ayarlı WebGL'dedir.** Tarayıcıda WebGPU'nun tabanı yüksek: 50 nesnelik sahnede bile ucgen 1,5, three.js WebGPU 1,2, WebGL 0,14 ms. ucgen'in 2000 geometri için bu tabanın üstüne eklediği süre ~0,3 ms.
+**Burada en hızlı kare elle ayarlı WebGL'dedir.** Tarayıcıda WebGPU'nun tabanı yüksek: 50 nesnelik sahnede bile rustgen 1,5, three.js WebGPU 1,2, WebGL 0,14 ms. rustgen'in 2000 geometri için bu tabanın üstüne eklediği süre ~0,3 ms.
 glTF sahnelerinde görüntü farkı three.js WebGPU'ya göre ortalama ≤ 0,041/255, 2/255'i aşan piksel en çok %0,001.
 
 ### Gölge (v0.3)
 Kare süresi ms. Güneş: 2048² tek harita; nokta: 1024² altı yüz. Herkes gölge düşürüyor ve alıyor.
 "En iyi elle ayar": BatchedMesh çeşitlerinin en hızlısı; durağan sahnede harita `autoUpdate = false` ile bir kez çiziliyor.
 
-| Sahne | ucgen | three.js WebGPU mesh | three.js WebGL mesh | en iyi elle ayar | ona göre |
+| Sahne | rustgen | three.js WebGPU mesh | three.js WebGL mesh | en iyi elle ayar | ona göre |
 |---|---|---|---|---|---|
 | 50 bin dönüyor, güneş | 5,0–5,5 | 471,7 | 124,5 | 26,3 | ~5× |
 | 50 bin, yalnız kamera, güneş | 1,8 | ölçülmedi | ölçülmedi | 7,4 | ~4× |
@@ -46,10 +46,10 @@ Kare süresi ms. Güneş: 2048² tek harita; nokta: 1024² altı yüz. Herkes g�
 - Gölgesiz sahnelerde v0.2'ye göre yavaşlama yok (50 bin dönen: 3,9–4,0 ve 4,0 ms, yan yana).
 
 Okurken:
-- Dönen sahnelerde ucgen'in animasyon döngüsü de Rust'ta, three.js'inki JavaScript'te. Farkın bir kısmı buradan gelir; JS'ten sürülen ucgen henüz ölçülmedi.
+- Dönen sahnelerde rustgen'in animasyon döngüsü de Rust'ta, three.js'inki JavaScript'te. Farkın bir kısmı buradan gelir; JS'ten sürülen rustgen henüz ölçülmedi.
 - Tek makine, tek tarayıcı, az sayıda koşu. Ekrana sunma süresi hariç tutuldu.
 
-Tekrar: `bench/web/build.sh && cd bench/web && node run.mjs ucgen:dynamic:50000 webgl-nosort-batched:dynamic:50000`
+Tekrar: `bench/web/build.sh && cd bench/web && node run.mjs rustgen:dynamic:50000 webgl-nosort-batched:dynamic:50000`
 
 ## Gölge
 ```rust
@@ -58,13 +58,13 @@ scene.lights.push(Light::Directional { color: Vec3::ONE, intensity: 2.5, directi
     shadow: Some(Shadow { map_size: 2048, ..Shadow::around(Vec3::ZERO, 10., sun) }) });
 scene.set_shadow(mesh, true, true)?;   // düşür, al; three.js gibi ikisi de başta kapalı
 ```
-Yönlü ve nokta ışığı, three.js'in varsayılan PCF süzgeci. Nokta ışıklarının hepsi en büyük `map_size`'ı kullanır. Karşılaştırma: `node run.mjs ucgen:static:@golge:ikisi webgpu:static:@golge:ikisi --hizli --shot=/tmp/x`.
+Yönlü ve nokta ışığı, three.js'in varsayılan PCF süzgeci. Nokta ışıklarının hepsi en büyük `map_size`'ı kullanır. Karşılaştırma: `node run.mjs rustgen:static:@golge:ikisi webgpu:static:@golge:ikisi --hizli --shot=/tmp/x`.
 
 ## glTF
-`ucgen_gltf::load_file("model.glb", &mut scene)`. GLB ve JSON, PNG/JPEG, beş PBR haritası, maske ve saydamlık, köşe rengi, nokta/yön ışığı, unlit, uv dönüşümü. Yok sayılan her özellik `Loaded::warnings`'e yazılır.
-Deneme modelleri: `python3 -I bench/models/uret.py 500 2000`; karşılaştırma: `node run.mjs ucgen:static:@ozellik webgpu:static:@ozellik --shot=/tmp/x` ve `bench/fark.py`.
+`rustgen_gltf::load_file("model.glb", &mut scene)`. GLB ve JSON, PNG/JPEG, beş PBR haritası, maske ve saydamlık, köşe rengi, nokta/yön ışığı, unlit, uv dönüşümü. Yok sayılan her özellik `Loaded::warnings`'e yazılır.
+Deneme modelleri: `python3 -I bench/models/uret.py 500 2000`; karşılaştırma: `node run.mjs rustgen:static:@ozellik webgpu:static:@ozellik --shot=/tmp/x` ve `bench/fark.py`.
 
 ## Yok (henüz)
 Ortam haritası (metal yüzeyler bu yüzden koyu), VSM ve basit gölge süzgeci, basamaklı gölge, animasyon, iskelet, morph, Draco/meshopt/KTX2, spot ışık, WebGL2 yedeği, JavaScript API'si. Dokular CPU belleğinde de kalır.
 
-Tasarım: `docs/TASARIM.md`. Lean ispatları: `.lean-algo/`. Gölgelendirme three.js'ten uyarlandı (MIT, `crates/ucgen-render/src/shaders/three-LICENSE`).
+Tasarım: `docs/TASARIM.md`. Lean ispatları: `.lean-algo/`. Gölgelendirme three.js'ten uyarlandı (MIT, `crates/rustgen-render/src/shaders/three-LICENSE`).

@@ -1,4 +1,4 @@
-"""İki ekran görüntüsünü karşılaştırır: python3 -I bench/fark.py three.png ucgen.png [fark.png]. Kaydırma çubuğu dışındaki ortak alan."""
+"""İki ekran görüntüsünü karşılaştırır: python3 -I bench/fark.py three.png rustgen.png [fark.png]. Kaydırma çubuğu dışındaki ortak alan."""
 import sys, numpy as np
 from PIL import Image
 a, b = (np.asarray(Image.open(p).convert('RGB')).astype(int) for p in sys.argv[1:3])

@@ -1,0 +1,392 @@
+//! GPU frustum culling and indexed indirect rendering for rustgen-core scenes.
+mod buffers;
+mod bundle;
+mod cache;
+mod fullscreen;
+mod layout;
+mod pipeline;
+mod shadow;
+mod textures;
+mod transparent;
+
+use buffers::{Buffers, Frame, Upload};
+use cache::SceneCache;
+use pipeline::{Bindings, Pipelines};
+use rustgen_core::{PerspectiveCamera, Scene};
+use std::sync::{Arc, Mutex};
+use std::task::{Poll, Waker};
+use wgpu::{
+    self as gpu,
+    util::{DownloadBuffer, DrawIndexedIndirectArgs},
+};
+
+const DRAW_SIZE: u64 = size_of::<DrawIndexedIndirectArgs>() as u64;
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct FrameStats {
+    /// Scene draws, excluding mip generation and display conversion.
+    pub draw_calls: u32,
+    /// Shadow views redrawn this frame.
+    pub shadow_views: u32,
+    /// Indirect draw groups per shadow view, including cached views.
+    pub shadow_draws: u32,
+    /// A new opaque/masked render bundle was recorded this frame.
+    pub bundle_recorded: bool,
+    /// Scene data sent to the GPU, excluding the fixed frame uniform and GPU copies.
+    pub uploaded_bytes: u64,
+    pub nodes: u32,
+}
+
+pub struct Renderer {
+    device: gpu::Device,
+    queue: gpu::Queue,
+    format: gpu::TextureFormat,
+    composite: Option<fullscreen::Composite>,
+    opaque: bundle::Opaque,
+    transparent: transparent::Transparent,
+    pipelines: Pipelines,
+    bindings: Bindings,
+    buffers: Buffers,
+    cache: SceneCache,
+    shadows: Option<shadow::Shadows>,
+    depth: Option<gpu::TextureView>,
+    size: (u32, u32),
+}
+
+/// Default WebGPU limits with the adapter's full buffer capacities.
+pub fn required_limits(adapter: &gpu::Adapter) -> gpu::Limits {
+    let limits = adapter.limits();
+    gpu::Limits {
+        max_buffer_size: limits.max_buffer_size,
+        max_storage_buffer_binding_size: limits.max_storage_buffer_binding_size,
+        ..Default::default()
+    }
+}
+
+fn clear_color(color: glam::Vec3, encode: bool) -> gpu::Color {
+    let convert = |v: f32| {
+        f64::from(if !encode {
+            v
+        } else if v <= 0.0031308 {
+            v * 12.92
+        } else {
+            1.055 * v.powf(0.41666) - 0.055
+        })
+    };
+    gpu::Color {
+        r: convert(color.x),
+        g: convert(color.y),
+        b: convert(color.z),
+        a: 1.0,
+    }
+}
+
+fn dispatch_size(nodes: u32) -> (u32, u32) {
+    let groups = nodes.div_ceil(64);
+    let rows = groups.div_ceil(65535).max(1);
+    (groups.div_ceil(rows), rows)
+}
+
+impl Renderer {
+    /// Non-sRGB targets receive shader-encoded sRGB values.
+    pub fn new(device: gpu::Device, queue: gpu::Queue, format: gpu::TextureFormat) -> Self {
+        let pipelines = Pipelines::new(&device, &queue);
+        let buffers = Buffers::new(&device);
+        let bindings = pipelines.bind(&device, &buffers, None);
+        Self {
+            device,
+            queue,
+            format,
+            composite: None,
+            opaque: Default::default(),
+            transparent: Default::default(),
+            pipelines,
+            bindings,
+            buffers,
+            cache: SceneCache::default(),
+            shadows: None,
+            depth: None,
+            size: (0, 0),
+        }
+    }
+
+    fn resize(&mut self, size: (u32, u32)) {
+        if self.size == size {
+            return;
+        }
+        self.composite = None;
+        self.depth = Some(
+            self.device
+                .create_texture(&gpu::TextureDescriptor {
+                    label: Some("depth"),
+                    size: gpu::Extent3d {
+                        width: size.0,
+                        height: size.1,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: gpu::TextureDimension::D2,
+                    format: gpu::TextureFormat::Depth32Float,
+                    usage: gpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                })
+                .create_view(&Default::default()),
+        );
+        self.size = size;
+    }
+
+    fn cull(&self, encoder: &mut gpu::CommandEncoder, nodes: u32) {
+        let bytes = self.cache.layout.draws.len() as u64 * DRAW_SIZE;
+        if bytes == 0 {
+            return;
+        }
+        let b = &self.buffers.batches;
+        encoder.copy_buffer_to_buffer(&b.reset, 0, &b.indirect, 0, bytes);
+        let mut pass = encoder.begin_compute_pass(&gpu::ComputePassDescriptor::default());
+        pass.set_pipeline(&self.pipelines.cull);
+        pass.set_bind_group(0, &self.bindings.cull, &[]);
+        let (x, y) = dispatch_size(nodes);
+        pass.dispatch_workgroups(x, y, 1);
+    }
+
+    fn draw(
+        &self,
+        encoder: &mut gpu::CommandEncoder,
+        target: &gpu::TextureView,
+        background: glam::Vec3,
+    ) {
+        let mut pass = encoder.begin_render_pass(&gpu::RenderPassDescriptor {
+            label: Some("draw"),
+            color_attachments: &[Some(gpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: gpu::Operations {
+                    load: gpu::LoadOp::Clear(clear_color(background, self.encode_srgb())),
+                    store: gpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(gpu::RenderPassDepthStencilAttachment {
+                view: self.depth.as_ref().unwrap(),
+                depth_ops: Some(gpu::Operations {
+                    load: gpu::LoadOp::Clear(1.0),
+                    store: gpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        if let Some(bundle) = &self.opaque.bundle {
+            pass.execute_bundles([bundle]);
+        }
+        if self.transparent.runs.is_empty() {
+            return;
+        }
+        let pipelines = if self.shadows.is_some() {
+            self.pipelines.shadowed.as_ref().unwrap()
+        } else {
+            &self.pipelines.plain
+        };
+        let b = &self.buffers;
+        pass.set_bind_group(0, &self.bindings.draw, &[]);
+        pass.set_vertex_buffer(0, b.vertices.slice(..));
+        pass.set_index_buffer(b.indices.slice(..), gpu::IndexFormat::Uint32);
+        for run in &self.transparent.runs {
+            let v = run.class.variant;
+            pass.set_pipeline(&pipelines.draw[&(v, run.back, gpu::TextureFormat::Rgba16Float)]);
+            if let Some(id) = run.class.set {
+                pass.set_bind_group(1, &self.cache.textures.groups[id], &[]);
+            }
+            if v.ext {
+                pass.set_vertex_buffer(2, b.ext.as_ref().unwrap().slice(..));
+            }
+            pass.set_vertex_buffer(
+                1,
+                b.sorted.as_ref().unwrap().slice(u64::from(run.start) * 4..),
+            );
+            let d = self.cache.geometry_draws[run.geometry as usize];
+            pass.draw_indexed(
+                d.first_index..d.first_index + d.index_count,
+                d.base_vertex,
+                0..run.count,
+            );
+        }
+    }
+
+    fn encode_srgb(&self) -> bool {
+        self.cache.layout.transparent.is_empty() && !self.format.has_srgb_suffix()
+    }
+
+    /// Call scene.update() before submitting each frame.
+    pub fn render(
+        &mut self,
+        scene: &Scene,
+        camera: &PerspectiveCamera,
+        target: &gpu::TextureView,
+        size: (u32, u32),
+    ) -> FrameStats {
+        self.resize(size);
+        let mut upload = Upload {
+            device: &self.device,
+            queue: &self.queue,
+            bytes: 0,
+            rebind: false,
+        };
+        let changes = self
+            .cache
+            .sync(scene, &mut self.buffers, &self.pipelines.maps, &mut upload);
+        let blend = !self.cache.layout.transparent.is_empty();
+        let format = if blend {
+            self.composite
+                .get_or_insert_with(|| fullscreen::Composite::new(&self.device, size, self.format));
+            gpu::TextureFormat::Rgba16Float
+        } else {
+            self.format
+        };
+        self.transparent.prepare(
+            scene,
+            camera,
+            &self.cache,
+            &changes,
+            &mut self.buffers,
+            &mut upload,
+        );
+        upload.rebind |= self.cache.has_shadows != self.shadows.is_some();
+        if self.cache.has_shadows {
+            self.pipelines.shadowed.get_or_insert_with(|| {
+                pipeline::DrawPipelines::new(&self.device, &self.pipelines.maps, true)
+            });
+            self.shadows
+                .get_or_insert_with(|| shadow::Shadows::new(&self.device))
+                .sync(
+                    scene,
+                    &changes,
+                    &mut self.cache,
+                    &self.buffers,
+                    &self.pipelines,
+                    &mut upload,
+                );
+        } else {
+            self.shadows = None;
+        }
+        if upload.rebind {
+            self.bindings = self.pipelines.bind(
+                &self.device,
+                &self.buffers,
+                self.shadows.as_ref().map(|s| &s.sampling),
+            );
+        }
+        let pipelines = if self.shadows.is_some() {
+            self.pipelines.shadowed.as_mut().unwrap()
+        } else {
+            &mut self.pipelines.plain
+        };
+        let bundle_recorded = (changes.refresh || upload.rebind)
+            && self.opaque.update(
+                &self.device,
+                format,
+                pipelines,
+                &self.cache,
+                &self.buffers,
+                &self.bindings.draw,
+            );
+        for run in &self.transparent.runs {
+            pipelines.ensure(&self.device, run.class.variant, run.back, format);
+        }
+        let frame = Frame {
+            view: camera.view().to_cols_array_2d(),
+            projection: camera.projection().to_cols_array_2d(),
+            planes: camera.frustum().0.map(|p| p.to_array()),
+            nodes: scene.len() as u32,
+            light_count: scene.lights.len() as u32,
+            encode_srgb: self.encode_srgb().into(),
+            material_count: scene.materials().len() as u32,
+        };
+        self.queue
+            .write_buffer(&self.buffers.frame, 0, bytemuck::bytes_of(&frame));
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let (shadow_views, shadow_draws) = self.shadows.as_mut().map_or((0, 0), |s| {
+            (s.render(scene, &mut encoder, &mut upload), s.draws())
+        });
+        self.cull(&mut encoder, frame.nodes);
+        if blend {
+            let composite = self.composite.as_ref().unwrap();
+            self.draw(&mut encoder, &composite.view, scene.background);
+            composite.resolve(&mut encoder, target);
+        } else {
+            self.draw(&mut encoder, target, scene.background);
+        }
+        self.queue.submit([encoder.finish()]);
+        FrameStats {
+            draw_calls: (self.cache.layout.draws.len() + self.transparent.runs.len()) as u32,
+            bundle_recorded,
+            shadow_views,
+            shadow_draws,
+            uploaded_bytes: upload.bytes,
+            nodes: frame.nodes,
+        }
+    }
+
+    /// Visible nodes, counting double-sided transparent instances once.
+    pub async fn read_visible_count(&self) -> u32 {
+        let bytes = self.cache.layout.draws.len() as u64 * DRAW_SIZE;
+        if bytes == 0 {
+            return self.transparent.count();
+        }
+        let state = Arc::new(Mutex::new((None, None::<Waker>)));
+        let result = state.clone();
+        DownloadBuffer::read_buffer(
+            &self.device,
+            &self.queue,
+            &self.buffers.batches.indirect.slice(..bytes),
+            move |data| {
+                let count = data.map(|buffer| {
+                    buffer
+                        .as_chunks::<{ DRAW_SIZE as usize }>()
+                        .0
+                        .iter()
+                        .map(|draw| u32::from_le_bytes(draw[4..8].try_into().unwrap()))
+                        .sum::<u32>()
+                });
+                let wake = {
+                    let mut state = result.lock().unwrap();
+                    state.0 = Some(count);
+                    state.1.take()
+                };
+                if let Some(waker) = wake {
+                    waker.wake();
+                }
+            },
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        self.device
+            .poll(gpu::PollType::wait_indefinitely())
+            .unwrap();
+        std::future::poll_fn(|cx| {
+            let mut state = state.lock().unwrap();
+            if let Some(count) = state.0.take() {
+                Poll::Ready(count.unwrap() + self.transparent.count())
+            } else {
+                state.1 = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        })
+        .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dispatch_size;
+    #[test]
+    fn dispatch_covers_row_boundary() {
+        for nodes in [1, 64, 65, 65535 * 64, 65535 * 64 + 1, 100_000_000] {
+            let (x, y) = dispatch_size(nodes);
+            assert!(x <= 65535 && y <= 65535);
+            assert!(x * y * 64 >= nodes);
+            assert!(x * y * 64 - nodes < y * 64);
+        }
+    }
+}

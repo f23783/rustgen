@@ -1,14 +1,14 @@
-# Handoff — Astra / ucgen-render: gölge haritaları
+# Handoff — Astra / rustgen-render: gölge haritaları
 Bu dosya tek kaynaktır. `astra-render.md` ve `astra-render-doku.md` içindeki tasarım kuralları geçerliliğini korur: GPU ayıklama, `first_instance` = 0, isteğe bağlı WebGPU özelliği yok, kare başına düğüm sayısıyla büyüyen CPU döngüsü yok, `RenderBundle`. Sapma gerekiyorsa uygula ve raporda yaz.
 
 **Kural:** Aşağıda three.js davranışını özetleyen her madde bir yön göstermedir. Yazmadan önce adı geçen kaynak satırını oku; madde ile kaynak çelişirse **kaynak geçerlidir**, farkı raporda yaz.
 
-- OWNS: `crates/ucgen-render/**`
-- DOKUNMA: `crates/ucgen-core/**`, `crates/ucgen-gltf/**`, `crates/ucgen-web/**` (başkası aynı anda düzenliyor), kök `Cargo.toml`, `bench/**`, `docs/**`, `.lean-algo/**`. git yok, ağ yok, yeni bağımlılık yok.
-- Sınama: `CARGO_TARGET_DIR=target/lane-golge nice -n 15 cargo test -p ucgen-render --offline -j 6`; ayrıca `cargo check -p ucgen-render --lib --target wasm32-unknown-unknown --offline`, `cargo clippy -p ucgen-render --all-targets --offline` ve `cargo fmt -p ucgen-render --check` temiz.
+- OWNS: `crates/rustgen-render/**`
+- DOKUNMA: `crates/rustgen-core/**`, `crates/rustgen-gltf/**`, `crates/rustgen-web/**` (başkası aynı anda düzenliyor), kök `Cargo.toml`, `bench/**`, `docs/**`, `.lean-algo/**`. git yok, ağ yok, yeni bağımlılık yok.
+- Sınama: `CARGO_TARGET_DIR=target/lane-golge nice -n 15 cargo test -p rustgen-render --offline -j 6`; ayrıca `cargo check -p rustgen-render --lib --target wasm32-unknown-unknown --offline`, `cargo clippy -p rustgen-render --all-targets --offline` ve `cargo fmt -p rustgen-render --check` temiz.
 - Genel arayüz (`Renderer::new`, `render`, `read_visible_count`, `required_limits`) değişmez. `read_visible_count` yalnız ana kamerayı sayar. `FrameStats`'a şunlar eklenir: `shadow_views: u32` (bu karede yeniden çizilen gölge görünümü sayısı), `shadow_draws: u32` (bir görünümdeki gölge çizimi grubu sayısı). `draw_calls` anlamı değişmez.
 
-## Çekirdekte hazır olan (oku: `ucgen-core/src/shadow.rs`, `scene.rs`)
+## Çekirdekte hazır olan (oku: `rustgen-core/src/shadow.rs`, `scene.rs`)
 - `Light::Directional{.., shadow: Option<Shadow>}`, `Light::Point{.., shadow: Option<Shadow>}`; `Light::shadow()`, `Light::shadow_views(&mut Vec<ShadowView>)` (yönlü 1, nokta 6 görünüm; view, projection, frustum).
 - `MeshRef.flags`: `CAST` (1), `RECEIVE` (2). `Scene::set_shadow` `structure_version`'ı artırır. `common.wgsl` içindeki alan adı `flags` yapıldı.
 
@@ -42,4 +42,4 @@ Referans: `ShadowFilterNode.js` (`PCFShadowFilter`), `PointShadowNode.js` (`Poin
 Eski testler aynen geçer. Kum havuzunda gerçek GPU görünmüyorsa SwiftShader kullan ve bunu yaz.
 
 ## Kabul ve teslim
-Denetimler temiz, `todo!()` ve sahte uygulama yok. Atlas üç denetim yapacak: testler gerçek kartta, three.js r188 WebGPU ile piksel karşılaştırması (hedef ortalama fark < 0,1/255), hız ölçümü. Kısa rapor `crates/ucgen-render/RAPOR-GOLGE.md`: ne yaptın, neyi gerçekten çalıştırdın, neyi çalıştıramadın, sapmalar ve bu sözleşme ile kaynak arasında bulduğun çelişkiler.
+Denetimler temiz, `todo!()` ve sahte uygulama yok. Atlas üç denetim yapacak: testler gerçek kartta, three.js r188 WebGPU ile piksel karşılaştırması (hedef ortalama fark < 0,1/255), hız ölçümü. Kısa rapor `crates/rustgen-render/RAPOR-GOLGE.md`: ne yaptın, neyi gerçekten çalıştırdın, neyi çalıştıramadın, sapmalar ve bu sözleşme ile kaynak arasında bulduğun çelişkiler.

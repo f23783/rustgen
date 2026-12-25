@@ -1,0 +1,19 @@
+[package]
+name = "rustgen-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+bench = false
+
+[features]
+ops-counter = []
+
+[dependencies]
+glam.workspace = true
+bytemuck.workspace = true
+
+[[bench]]
+name = "world"
+harness = false

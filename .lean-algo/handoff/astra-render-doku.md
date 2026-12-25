@@ -1,10 +1,10 @@
-# Handoff — Astra / ucgen-render: doku, saydamlık, kayıtlı çizim
+# Handoff — Astra / rustgen-render: doku, saydamlık, kayıtlı çizim
 Bu dosya tek kaynaktır; `astra-render.md` içindeki tasarım kuralları (GPU ayıklama, `first_instance` = 0, isteğe bağlı WebGPU özelliği yok, kare başına düğüm sayısıyla büyüyen CPU döngüsü yok) geçerliliğini korur. Sapma gerekiyorsa uygulama, raporda yaz.
 
-- OWNS: `crates/ucgen-render/**`
-- DOKUNMA: `crates/ucgen-core/**`, `crates/ucgen-gltf/**` (başka şerit), `crates/ucgen-web/**`, kök `Cargo.toml`, `bench/**`, `docs/**`, `.lean-algo/**`. git yok, ağ yok, yeni bağımlılık yok.
-- `CARGO_TARGET_DIR=target/lane-render nice -n 15 cargo test -p ucgen-render --offline -j 6`; ayrıca `cargo check -p ucgen-render --lib --target wasm32-unknown-unknown --offline` ve `cargo clippy -p ucgen-render --all-targets --offline` temiz.
-- Yeni çekirdek türleri: `ucgen-core/src/{texture,material,geometry}.rs`; `Scene::textures/texture_version/geometry_version`.
+- OWNS: `crates/rustgen-render/**`
+- DOKUNMA: `crates/rustgen-core/**`, `crates/rustgen-gltf/**` (başka şerit), `crates/rustgen-web/**`, kök `Cargo.toml`, `bench/**`, `docs/**`, `.lean-algo/**`. git yok, ağ yok, yeni bağımlılık yok.
+- `CARGO_TARGET_DIR=target/lane-render nice -n 15 cargo test -p rustgen-render --offline -j 6`; ayrıca `cargo check -p rustgen-render --lib --target wasm32-unknown-unknown --offline` ve `cargo clippy -p rustgen-render --all-targets --offline` temiz.
+- Yeni çekirdek türleri: `rustgen-core/src/{texture,material,geometry}.rs`; `Scene::textures/texture_version/geometry_version`.
 - Genel arayüz (`Renderer::new`, `render`, `read_visible_count`, `FrameStats`, `required_limits`) değişmez; `FrameStats`'a alan eklenebilir.
 
 ## 1. Dokular

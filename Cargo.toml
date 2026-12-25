@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/ucgen-core", "crates/ucgen-render", "crates/ucgen-gltf", "crates/ucgen-web"]
+members = ["crates/rustgen-core", "crates/rustgen-render", "crates/rustgen-gltf", "crates/rustgen-web"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 
@@ -11,9 +11,9 @@ license = "MIT"
 glam = { version = "0.34", features = ["bytemuck"] }
 bytemuck = { version = "1", features = ["derive"] }
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "vulkan", "metal", "dx12", "webgpu"] }
-ucgen-core = { path = "crates/ucgen-core" }
-ucgen-gltf = { path = "crates/ucgen-gltf" }
-ucgen-render = { path = "crates/ucgen-render" }
+rustgen-core = { path = "crates/rustgen-core" }
+rustgen-gltf = { path = "crates/rustgen-gltf" }
+rustgen-render = { path = "crates/rustgen-render" }
 
 [profile.release]
 opt-level = 3
