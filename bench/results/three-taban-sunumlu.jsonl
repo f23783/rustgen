@@ -1,0 +1,13 @@
+GPU: {"webgpu":"undefined undefined undefined","features":0,"webgl":"ANGLE (NVIDIA, Vulkan 1.4.357 (NVIDIA NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0)), NVIDIA)"}
+{"engine":"webgpu","mode":"dynamic","n":10000,"cpu":31.15,"cpu95":33.355,"frame":52.251,"fps":19.139,"samples":49,"first":543.88,"adapter":"nvidia lovelace"}
+{"engine":"webgl","mode":"dynamic","n":10000,"cpu":10.5,"cpu95":11.77,"frame":37.865,"fps":26.409,"samples":68,"first":345.45,"adapter":"webgl"}
+{"engine":"webgpu-batched","mode":"dynamic","n":10000,"cpu":4.88,"cpu95":5.675,"frame":22.407,"fps":44.629,"samples":115,"first":223.825,"adapter":"nvidia lovelace"}
+{"engine":"webgl-batched","mode":"dynamic","n":10000,"cpu":3.74,"cpu95":6.4,"frame":40.946,"fps":24.422,"samples":63,"first":377.085,"adapter":"webgl"}
+{"engine":"webgpu","mode":"dynamic","n":50000,"cpu":169.13,"cpu95":177.825,"frame":175.704,"fps":5.691,"samples":15,"first":1370.66,"adapter":"nvidia lovelace"}
+{"engine":"webgl","mode":"dynamic","n":50000,"cpu":60.815,"cpu95":65.82,"frame":63.21,"fps":15.82,"samples":41,"first":562.265,"adapter":"webgl"}
+{"engine":"webgpu-batched","mode":"dynamic","n":50000,"cpu":57.005,"cpu95":69.56,"frame":59.956,"fps":16.679,"samples":43,"first":276.955,"adapter":"nvidia lovelace"}
+{"engine":"webgl-batched","mode":"dynamic","n":50000,"cpu":55.525,"cpu95":66.1,"frame":58.021,"fps":17.235,"samples":44,"first":180.905,"adapter":"webgl"}
+{"engine":"webgpu","mode":"static","n":50000,"cpu":89.355,"cpu95":94.075,"frame":91.761,"fps":10.898,"samples":28,"first":1380.45,"adapter":"nvidia lovelace"}
+{"engine":"webgl","mode":"static","n":50000,"cpu":61.93,"cpu95":74.025,"frame":65.474,"fps":15.273,"samples":39,"first":409.46,"adapter":"webgl"}
+{"engine":"webgpu-batched","mode":"static","n":50000,"cpu":8.455,"cpu95":9.72,"frame":19.583,"fps":51.064,"samples":130,"first":261.855,"adapter":"nvidia lovelace"}
+{"engine":"webgl-batched","mode":"static","n":50000,"cpu":7.34,"cpu95":12.025,"frame":44.436,"fps":22.504,"samples":58,"first":272.445,"adapter":"webgl"}

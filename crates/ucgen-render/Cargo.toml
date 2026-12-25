@@ -1,0 +1,15 @@
+[package]
+name = "ucgen-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ucgen-core.workspace = true
+glam.workspace = true
+bytemuck.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+pollster = "0.4"
+image = { version = "0.25", default-features = false, features = ["png"] }

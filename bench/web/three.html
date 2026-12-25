@@ -1,0 +1,40 @@
+<!doctype html><meta charset=utf-8><style>body{margin:0;background:#000}</style>
+<script type=importmap>{"imports":{"three":"/node_modules/three/build/three.module.js","three/webgpu":"/node_modules/three/build/three.webgpu.js"}}</script>
+<script type=module>
+import * as S from './scene.js';
+const q = new URLSearchParams(location.search), n = +q.get('n'), mode = q.get('mode'), engine = q.get('engine');
+const gpu = engine.startsWith('webgpu'), batched = engine.endsWith('batched');
+try {
+  const T = await import(gpu ? 'three/webgpu' : 'three');
+  const t00 = performance.now();
+  const r = gpu ? new T.WebGPURenderer({ antialias: false, powerPreference: 'high-performance' }) : new T.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+  if (gpu) await r.init();
+  if (gpu && !r.backend.isWebGPUBackend) throw Error('WebGPU yok, WebGL yedeğine düştü');
+  r.setSize(S.W, S.H);
+  const { data, side } = S.objects(n), scene = new T.Scene(); scene.background = new T.Color(0x101418);
+  const cam = new T.PerspectiveCamera(60, S.W / S.H, .1, side * 3);
+  scene.add(new T.AmbientLight(0xffffff, .4)); const sun = new T.DirectionalLight(0xffffff, 2.5); sun.position.set(3, 5, 2); scene.add(sun);
+  const geos = [new T.BoxGeometry(1, 1, 1), new T.SphereGeometry(.6, 16, 12), new T.ConeGeometry(.6, 1.2, 16), new T.TorusGeometry(.5, .2, 8, 16)];
+  const mats = S.COLORS.map((c, i) => new T.MeshStandardMaterial({ color: c, roughness: S.ROUGH[i], metalness: S.METAL[i] }));
+  let step;
+  if (!batched) {
+    const ms = [];
+    for (let i = 0; i < n; i++) { const o = i * 8, m = new T.Mesh(geos[data[o + 6]], mats[data[o + 7]]); m.position.set(data[o], data[o + 1], data[o + 2]); m.rotation.set(data[o + 3], data[o + 4], 0); scene.add(m); ms.push(m); }
+    if (mode === 'static') for (const m of ms) { m.updateMatrix(); m.matrixAutoUpdate = false; }   // three.js için önerilen en iyi ayar
+    step = t => { if (mode === 'dynamic') for (let i = 0; i < n; i++) { const o = i * 8, m = ms[i]; m.rotation.set(data[o + 3] + t * data[o + 5], data[o + 4] + t * data[o + 5] * .7, 0); } };
+  } else {
+    // malzeme başına bir BatchedMesh: three.js'te uzman kullanıcının elle yazacağı hızlı yol
+    let vc = 0, ic = 0; for (const g of geos) { vc += g.attributes.position.count; ic += g.index.count; }
+    const bs = mats.map(m => { const b = new T.BatchedMesh(n, vc, ic, m); b.gid = geos.map(g => b.addGeometry(g)); scene.add(b); return b; });
+    const at = [], M = new T.Matrix4(), E = new T.Euler();
+    const put = (i, t) => { const o = i * 8; E.set(data[o + 3] + t * data[o + 5], data[o + 4] + t * data[o + 5] * .7, 0); M.makeRotationFromEuler(E); M.setPosition(data[o], data[o + 1], data[o + 2]); at[i][0].setMatrixAt(at[i][1], M); };
+    for (let i = 0; i < n; i++) { const b = bs[data[i * 8 + 7]]; at.push([b, b.addInstance(b.gid[data[i * 8 + 6]])]); put(i, 0); }
+    step = t => { if (mode === 'dynamic') for (let i = 0; i < n; i++) put(i, t); };
+  }
+  const gl = gpu ? null : r.getContext(), dev = gpu ? r.backend.device : null;
+  const draw = t => { step(t); const p = S.cameraAt(t, side); cam.position.set(...p); cam.lookAt(0, 0, 0); r.render(scene, cam); };
+  const m = await S.measure(draw, S.fence(dev, gl), t00);
+  document.body.append(r.domElement); await new Promise(f => setTimeout(f, 50)); draw(1);
+  window.RESULT = { engine, mode, n, ...m, adapter: gpu ? dev.adapterInfo?.vendor + ' ' + dev.adapterInfo?.architecture : 'webgl' };
+} catch (e) { window.RESULT = { engine, mode, n, error: String(e.stack || e) }; }
+</script>

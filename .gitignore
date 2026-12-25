@@ -1,0 +1,6 @@
+target/
+node_modules/
+.tools/
+.lean-algo/lean/.lake/
+bench/web/pkg/
+*.log

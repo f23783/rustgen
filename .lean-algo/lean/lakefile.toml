@@ -1,0 +1,5 @@
+name = "leanalgo"
+defaultTargets = ["LeanAlgo"]
+
+[[lean_lib]]
+name = "LeanAlgo"
