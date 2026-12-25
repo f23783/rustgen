@@ -3,6 +3,8 @@ name = "rustgen-gltf"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "rustgen için glTF 2.0 okuyucu."
 
 [features]
 default = ["decode"]

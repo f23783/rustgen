@@ -3,6 +3,8 @@ name = "rustgen-render"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "GPU ayıklama ve dolaylı çizim kullanan wgpu çizicisi."
 
 [dependencies]
 rustgen-core.workspace = true

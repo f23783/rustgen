@@ -6,6 +6,7 @@ members = ["crates/rustgen-core", "crates/rustgen-render", "crates/rustgen-gltf"
 version = "0.3.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/f23783/rustgen"
 
 [workspace.dependencies]
 glam = { version = "0.34", features = ["bytemuck"] }

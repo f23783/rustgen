@@ -51,6 +51,22 @@ Okurken:
 
 Tekrar: `bench/web/build.sh && cd bench/web && node run.mjs rustgen:dynamic:50000 webgl-nosort-batched:dynamic:50000`
 
+## Kurulum
+Gerekenler: Rust 1.100.1 (denenen sürüm), Node 22+. Ölçüm ve görüntü için ayrıca chromium, Xvfb ve WebGPU destekli GPU.
+Deneme modelleri için Python 3, numpy, Pillow.
+
+```sh
+rustup target add wasm32-unknown-unknown
+# sürüm Cargo.lock'taki wasm-bindgen ile aynı olmalı
+cargo install wasm-bindgen-cli --version 0.2.131 --locked
+cargo test -p rustgen-core -p rustgen-gltf
+cargo test -p rustgen-render                  # Vulkan/Metal/DX12 aygıtı ister
+bench/web/build.sh                            # wasm; çevrimdışı: RUSTGEN_OFFLINE=1
+(cd bench/web && npm ci)
+python3 -I bench/models/uret.py 500 2000      # deneme modelleri
+(cd bench/web && node run.mjs rustgen:dynamic:50000 webgl-nosort-batched:dynamic:50000)
+```
+
 ## Gölge
 ```rust
 let sun = Vec3::new(3., 5., 2.);

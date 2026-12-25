@@ -3,6 +3,8 @@ name = "rustgen-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "rustgen için tarayıcı (wasm) bağlayıcısı."
 
 [features]
 default = ["gltf"]
