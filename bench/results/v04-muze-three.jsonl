@@ -1,0 +1,15 @@
+{"engine":"webgl-nosort-batched","mode":"dynamic","model":"muze-2000","cpu":0.55,"motor":0.745,"sunum":1.537,"sunumCpu":0.905,"samples":2015,"first":403.485,"meshes":2000}
+{"engine":"webgpu-batched","mode":"dynamic","model":"muze-2000","cpu":0.735,"motor":0.939,"sunum":2.094,"sunumCpu":1.15,"samples":1605,"first":507.705,"meshes":2000}
+{"engine":"webgl","mode":"dynamic","model":"muze-2000","cpu":5.07,"motor":5.498,"sunum":8.732,"sunumCpu":6.415,"samples":274,"first":358.165,"meshes":2000}
+{"engine":"webgpu","mode":"dynamic","model":"muze-2000","cpu":12.475,"motor":12.946,"sunum":15.452,"sunumCpu":13.765,"samples":117,"first":553.015,"meshes":2000}
+{"engine":"webgl-nosort-batched","mode":"dynamic","model":"muze-2000","cpu":0.46,"motor":0.615,"sunum":1.458,"sunumCpu":0.645,"samples":2442,"first":523.735,"meshes":2000}
+{"shadow":"gunes","engine":"webgl-nosort-batched","mode":"dynamic","model":"muze-2000","cpu":0.81,"motor":1.049,"sunum":2.291,"sunumCpu":1.205,"samples":1433,"first":403.6,"meshes":2000}
+{"shadow":"gunes","engine":"webgpu-batched","mode":"dynamic","model":"muze-2000","cpu":1.195,"motor":1.429,"sunum":3.021,"sunumCpu":1.815,"samples":1052,"first":491.7,"meshes":2000}
+{"shadow":"gunes","engine":"webgl","mode":"dynamic","model":"muze-2000","cpu":10.875,"motor":11.249,"sunum":26.659,"sunumCpu":33.82,"samples":134,"first":453.54,"meshes":2000}
+{"shadow":"gunes","engine":"webgpu","mode":"dynamic","model":"muze-2000","cpu":28.665,"motor":29.854,"sunum":32.228,"sunumCpu":30.19,"samples":51,"first":757.065,"meshes":2000}
+{"shadow":"gunes","engine":"webgl-nosort-batched","mode":"dynamic","model":"muze-2000","cpu":0.82,"motor":1.051,"sunum":2.327,"sunumCpu":1.21,"samples":1429,"first":462.46,"meshes":2000}
+{"shadow":"nokta","engine":"webgl-nosort-batched","mode":"dynamic","model":"muze-2000","cpu":1.56,"motor":1.831,"sunum":3.405,"sunumCpu":2.255,"samples":823,"first":357.265,"meshes":2000}
+{"shadow":"nokta","engine":"webgpu-batched","mode":"dynamic","model":"muze-2000","cpu":2.62,"motor":3.04,"sunum":4.595,"sunumCpu":3.155,"samples":495,"first":503.7,"meshes":2000}
+{"shadow":"nokta","engine":"webgl","mode":"dynamic","model":"muze-2000","cpu":18.58,"motor":18.945,"sunum":51.025,"sunumCpu":48.755,"samples":80,"first":493.28,"meshes":2000}
+{"shadow":"nokta","engine":"webgpu","mode":"dynamic","model":"muze-2000","cpu":41.81,"motor":42.973,"sunum":49.136,"sunumCpu":45.935,"samples":36,"first":778.895,"meshes":2000}
+{"shadow":"nokta","engine":"webgl-nosort-batched","mode":"dynamic","model":"muze-2000","cpu":1.565,"motor":1.825,"sunum":3.559,"sunumCpu":2.43,"samples":824,"first":379.8,"meshes":2000}

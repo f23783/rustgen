@@ -4,10 +4,26 @@ use wgpu::naga::{
 };
 
 fn validate(source: &str) {
+    validate_with(source, Capabilities::empty());
+}
+
+fn validate_with(source: &str, caps: Capabilities) {
     let module = wgsl::parse_str(source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
-    Validator::new(ValidationFlags::all(), Capabilities::empty())
+    let info = Validator::new(ValidationFlags::all(), caps)
         .validate(&module)
         .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+    for (index, entry) in module.entry_points.iter().enumerate() {
+        let usage = info.get_entry_point(index);
+        let count = module
+            .global_variables
+            .iter()
+            .filter(|(handle, var)| {
+                matches!(var.space, wgpu::naga::AddressSpace::Storage { .. })
+                    && !usage[*handle].is_empty()
+            })
+            .count();
+        assert!(count <= 8, "{} uses {count} storage buffers", entry.name);
+    }
 }
 
 #[test]
@@ -22,6 +38,7 @@ fn cull() {
 fn draw() {
     validate(concat!(
         include_str!("../src/shaders/common.wgsl"),
+        include_str!("../src/shaders/cluster.wgsl"),
         include_str!("../src/shaders/draw.wgsl")
     ));
 }
@@ -35,6 +52,7 @@ fn fullscreen() {
 fn shadow_depth() {
     validate(concat!(
         include_str!("../src/shaders/common.wgsl"),
+        include_str!("../src/shaders/cluster.wgsl"),
         include_str!("../src/shaders/cast.wgsl")
     ));
 }
@@ -43,14 +61,10 @@ fn shadow_depth() {
 fn shadow_receivers() {
     let source = concat!(
         include_str!("../src/shaders/common.wgsl"),
+        include_str!("../src/shaders/cluster.wgsl"),
         include_str!("../src/shaders/draw.wgsl")
     )
     .replace("// @shadow ", "")
         + include_str!("../src/shaders/receive.wgsl");
-    let module =
-        wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
-    // Cube arrays are part of core WebGPU.
-    Validator::new(ValidationFlags::all(), Capabilities::CUBE_ARRAY_TEXTURES)
-        .validate(&module)
-        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+    validate_with(&source, Capabilities::CUBE_ARRAY_TEXTURES);
 }

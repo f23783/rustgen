@@ -1,53 +1,40 @@
 # rustgen
 
-three.js'in sahne modeli (Scene, Mesh, Material, Camera), Rust'ta ve GPU'nun yönettiği bir çiziciyle. Tarayıcıda WebGPU (wasm, gzip 150 KB; glTF okuyucusuyla 534 KB), masaüstünde Vulkan/Metal/DX12.
+three.js'in sahne modeli (Scene, Mesh, Material, Camera), Rust'ta ve GPU'nun yönettiği bir çiziciyle. Tarayıcıda WebGPU (wasm, gzip 549 KB, glTF okuyucusu dahil), masaüstünde Vulkan/Metal/DX12.
 Kullanıcı ayrı mesh'ler ekler; birleştirme, görünürlük testi ve yükleme motorun işidir.
 
-## Ölçüm (2026-12-25)
-RTX 4060 Laptop, Ryzen 7 7435HS, Chromium 159, three.js r188, 1280×720. Aynı sahne: 4 geometri, 8 PBR malzeme, 2 ışık.
-Kare süresi ms, düşük iyi. "En iyi elle ayar": BatchedMesh; WebGPU/WebGL ve sıralama/ayıklama açık-kapalı seçeneklerinin ölçülen en hızlısı.
+## Ölçüm (v0.4, 2026-12-26)
+RTX 4060 Laptop, Ryzen 7 7435HS, Chromium 159, three.js r188, 1280×720, PBR malzemeler. Kare süresi ms, düşük iyi. Her hücre: **motor / sunum**.
+- **motor:** tuval takası olmadan, en çok 8 kare uçuşta. Yalnız motorun hızı.
+- **sunum:** tuval sayfada, `requestAnimationFrame` ile, vsync kapalı (Xvfb). Kullanıcının gördüğüne en yakın olan.
+- **en iyi elle ayar:** o sahnede ölçülen en hızlı three.js `BatchedMesh` çeşidi; hepsinde WebGL çıktı.
 
-| Sahne | rustgen | three.js WebGPU mesh | three.js WebGL mesh | three.js en iyi elle ayar | ona göre |
+### Çok nesne: 4 geometri, 8 malzeme
+| Sahne | rustgen | three.js en iyi elle ayar | three.js WebGL mesh | three.js WebGPU mesh |
+|---|---|---|---|---|
+| 50 bin dönüyor | **2,9–3,3 / 10–11** | 18–19 / 60–67 | 67 / 69 | 194 / 201 |
+| 50 bin dönüyor, güneş gölgesi | **2,9–3,3 / 13–14** | 24–25 / 68–74 | 136 / 143 | 517 / 571 |
+| 50 bin, yalnız kamera | **0,65 / 2,5** | 4,1 / 9,3 | – | – |
+| 50 bin, yalnız kamera, güneş gölgesi | **0,77 / 2,3** | 4,0 / 9,6 | – | – |
+| 10 bin dönüyor, nokta ışığı gölgesi (6 yüz) | **0,85 / 3,0–3,5** | 8,5–9,5 / 25–26 | 36 / 62 | 108 / 122 |
+
+### Çok geometri: 2000 farklı geometri, 8 dokulu malzeme
+| Sahne | rustgen | rustgen v0.3 | three.js en iyi elle ayar | three.js WebGL mesh | three.js WebGPU mesh |
 |---|---|---|---|---|---|
-| 10 bin, hepsi dönüyor | 1,9–2,1 | 37,4 | 12,2 | 3,7 (sıralama açık) | ~1,8× |
-| 50 bin, hepsi dönüyor | 4,0–4,4 | 177,5 | 62,5 | 18,6 | ~4,3× |
-| 100 bin, hepsi dönüyor | 8,4–8,9 | ölçülmedi | ölçülmedi | 42,2 | ~4,9× |
-| 50 bin, yalnız kamera | 1,7 | 96,6 | 53,2 | 5,1 | ~3× |
+| dönüyor | **0,41** / 2,2 | 0,46 / 2,6–2,8 | 0,62–0,75 / **1,5** | 5,5 / 8,7 | 13 / 15 |
+| dönüyor, güneş gölgesi | **0,76** / 2,2–2,6 | 0,87 / 3,2–3,8 | 1,05 / 2,3 | 11 / 27 | 30 / 32 |
+| dönüyor, nokta ışığı gölgesi | **1,1 / 2,4–2,6** | 2,8 / 5,8 | 1,8 / 3,4–3,6 | 19 / 51 | 43 / 49 |
+| yalnız kamera | 0,40 / 2,0 | 0,39 / 2,3 | **0,29 / 1,2** | – | – |
 
-Görüntü three.js ile eş: ortalama fark ≤ 0,034/255, piksellerin en çok %0,002'si 2/255'i aşıyor (10, 50 ve 100 bin nesne).
-
-### Çok geometrili glTF sahnesi (v0.2)
-2000 farklı geometri, 8 dokulu malzeme (renk, pürüz-metal, normal haritası). Kare süresi ms:
-
-| Sahne | rustgen | three.js WebGPU mesh | three.js WebGL mesh | WebGPU BatchedMesh | WebGL BatchedMesh, sıralama kapalı |
-|---|---|---|---|---|---|
-| Yalnız kamera | 1,8 | 7,3 | 4,1 | 1,5 | **0,39** |
-| Hepsi dönüyor | 1,8–2,0 | 11,6 | 5,4 | 1,8 | **0,70** |
-| Ana iş parçacığı, dönüyor | **0,14–0,16** | 11,1 | 5,1 | 1,0 | 0,54 |
-
-**Burada en hızlı kare elle ayarlı WebGL'dedir.** Tarayıcıda WebGPU'nun tabanı yüksek: 50 nesnelik sahnede bile rustgen 1,5, three.js WebGPU 1,2, WebGL 0,14 ms. rustgen'in 2000 geometri için bu tabanın üstüne eklediği süre ~0,3 ms.
-glTF sahnelerinde görüntü farkı three.js WebGPU'ya göre ortalama ≤ 0,041/255, 2/255'i aşan piksel en çok %0,001.
-
-### Gölge (v0.3)
-Kare süresi ms. Güneş: 2048² tek harita; nokta: 1024² altı yüz. Herkes gölge düşürüyor ve alıyor.
-"En iyi elle ayar": BatchedMesh çeşitlerinin en hızlısı; durağan sahnede harita `autoUpdate = false` ile bir kez çiziliyor.
-
-| Sahne | rustgen | three.js WebGPU mesh | three.js WebGL mesh | en iyi elle ayar | ona göre |
-|---|---|---|---|---|---|
-| 50 bin dönüyor, güneş | 5,0–5,5 | 471,7 | 124,5 | 26,3 | ~5× |
-| 50 bin, yalnız kamera, güneş | 1,8 | ölçülmedi | ölçülmedi | 7,4 | ~4× |
-| 10 bin dönüyor, nokta ışığı | 2,6 | 119,2 | 38,4 | 7,5 | ~2,8× |
-| 2000 farklı geometri dönüyor, güneş | 2,5 | 24,9 | 8,8 | **1,2** | 2,2× yavaş |
-| 2000 farklı geometri dönüyor, nokta ışığı | 3,8 | ölçülmedi | ölçülmedi | **1,6** | 2,3× yavaş |
-
-- 50 bin nesnede gölgenin bize maliyeti kare başına ~0,5–1 ms. Durağan sahnede harita kendiliğinden saklanır, yeniden çizilmez.
-- **Zayıf nokta: çok sayıda farklı geometri.** Her farklı geometri, her gölge görünümünde ayrı bir dolaylı çizim. Burada uzman ayarlı WebGPU (1,5 ms) da önde.
-- Görüntü three.js WebGPU ile eş: gölge deneme sahnesinde ortalama fark 0,000/255, diğerlerinde ≤ 0,037/255; 2/255'i aşan piksel en çok %0,006 (`docs/gorsel/golge.png`).
-- Gölgesiz sahnelerde v0.2'ye göre yavaşlama yok (50 bin dönen: 3,9–4,0 ve 4,0 ms, yan yana).
+**Küçük ve gölgesiz sahnede ekrana ulaşan kare elle ayarlı WebGL'de daha hızlı.** Tarayıcıda WebGPU tuvalini sunmak tek başına ~2 ms; WebGL'de ~1 ms. rustgen'in kendi payı bunun içinde 0,4 ms.
 
 Okurken:
-- Dönen sahnelerde rustgen'in animasyon döngüsü de Rust'ta, three.js'inki JavaScript'te. Farkın bir kısmı buradan gelir; JS'ten sürülen rustgen henüz ölçülmedi.
-- Tek makine, tek tarayıcı, az sayıda koşu. Ekrana sunma süresi hariç tutuldu.
+- Dönen sahnelerde rustgen'in animasyon döngüsü de Rust'ta, three.js'inki JavaScript'te. Farkın bir kısmı buradan gelir; JS'ten sürülen rustgen ölçülmedi.
+- 50 bin dönen nesnede sunum, iki tarafta da motordan ~3 kat uzun. Nedenini bulmadım; bu makineye ya da Xvfb'ye özgü olabilir.
+- Tek makine, tek tarayıcı, 1–2 koşu; ölçerken başka uygulamalar açıktı.
+- v0.1–v0.3'te verilen süreler farklı bir kuralla ölçülmüştü, bu tabloyla karşılaştırılamaz. `bench/results/v03-*` içindeki three.js WebGPU gölge süreleri eksik çizim içerebilir (`bench/deney/RAPOR.md`).
+
+**Görüntü** three.js WebGPU ile eş: sekiz deneme sahnesinde ortalama fark ≤ 0,037/255, 2/255'i aşan piksel en çok %0,006.
 
 Tekrar: `bench/web/build.sh && cd bench/web && node run.mjs rustgen:dynamic:50000 webgl-nosort-batched:dynamic:50000`
 

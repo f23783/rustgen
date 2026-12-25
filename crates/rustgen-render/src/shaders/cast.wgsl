@@ -22,6 +22,10 @@ struct Mask {
 
 @vertex
 fn masked(@location(0) p: vec3f, @location(2) slot: u32, @location(3) uv: vec2f) -> Mask {
+    return project_mask(p, slot, uv);
+}
+
+fn project_mask(p: vec3f, slot: u32, uv: vec2f) -> Mask {
     return Mask(project_shadow(p, slot), uv, meshes[slot].material);
 }
 
@@ -35,4 +39,22 @@ fn alpha_test(input: Mask) {
     let alpha = textureSample(color_map, color_sampler, uv, i32(u.w)).a;
     let cutoff = materials[2u * (frame.material_count + input.material) + 1u].x;
     if cutoff > 0.0 && alpha <= cutoff { discard; }
+}
+
+@vertex
+fn clustered_solid(@builtin(vertex_index) id: u32) -> @builtin(position) vec4f {
+    let v = corner(id);
+    return project_shadow(v.position, v.node);
+}
+
+@vertex
+fn clustered_masked(@builtin(vertex_index) id: u32) -> Mask {
+    let v = corner(id);
+    return project_mask(v.position, v.node, v.uv);
+}
+
+@vertex
+fn clustered_masked_ext(@builtin(vertex_index) id: u32) -> Mask {
+    let v = corner(id);
+    return project_mask(v.position, v.node, extensions[v.index].uv1);
 }

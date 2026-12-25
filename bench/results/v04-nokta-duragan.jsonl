@@ -1,0 +1,10 @@
+{"shadow":"nokta","engine":"rustgen","mode":"dynamic","n":10000,"cpu":0.66,"motor":0.851,"sunum":3.017,"sunumCpu":1.51,"samples":1771,"first":301.295,"draws":4,"shadowViews":6,"shadowDraws":4,"uploaded":481440,"visible":3987,"adapter":"nvidia lovelace"}
+{"shadow":"nokta","engine":"webgl-nosort-batched","mode":"dynamic","n":10000,"cpu":8.065,"motor":8.477,"sunum":25.113,"sunumCpu":9.81,"samples":178,"first":385.905,"adapter":"webgl"}
+{"shadow":"nokta","engine":"webgl-nocull-batched","mode":"dynamic","n":10000,"cpu":12.78,"motor":13.248,"sunum":34.166,"sunumCpu":45.575,"samples":117,"first":402.41,"adapter":"webgl"}
+{"shadow":"nokta","engine":"webgl","mode":"dynamic","n":10000,"cpu":35.605,"motor":35.904,"sunum":61.744,"sunumCpu":58.105,"samples":42,"first":222.88,"adapter":"webgl"}
+{"shadow":"nokta","engine":"webgpu","mode":"dynamic","n":10000,"cpu":107.115,"motor":108.152,"sunum":121.748,"sunumCpu":115.46,"samples":15,"first":1127.17,"adapter":"nvidia lovelace"}
+{"shadow":"nokta","engine":"rustgen","mode":"dynamic","n":10000,"cpu":0.66,"motor":0.849,"sunum":3.473,"sunumCpu":1.825,"samples":1775,"first":503.48,"draws":4,"shadowViews":6,"shadowDraws":4,"uploaded":481440,"visible":3987,"adapter":"nvidia lovelace"}
+{"shadow":"nokta","engine":"webgl-nosort-batched","mode":"dynamic","n":10000,"cpu":8.92,"motor":9.547,"sunum":26.011,"sunumCpu":38.205,"samples":158,"first":343.695,"adapter":"webgl"}
+{"engine":"rustgen","mode":"static","model":"muze-2000","cpu":0.04,"motor":0.395,"sunum":1.959,"sunumCpu":0.62,"samples":3804,"first":622.545,"draws":1,"shadowViews":0,"shadowDraws":0,"uploaded":0,"visible":853,"warnings":[]}
+{"engine":"webgl-nosort-batched","mode":"static","model":"muze-2000","cpu":0.16,"motor":0.29,"sunum":1.198,"sunumCpu":0.535,"samples":5176,"first":443.755,"meshes":2000}
+{"engine":"rustgen-eski","mode":"static","model":"muze-2000","cpu":0.035,"motor":0.385,"sunum":2.304,"sunumCpu":0.86,"samples":3904,"first":479.055,"draws":2000,"shadowViews":0,"shadowDraws":0,"uploaded":0,"visible":853,"warnings":[]}

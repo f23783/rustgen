@@ -30,6 +30,12 @@ fn compact(id: vec3u, groups: vec3u, draw_base: u32, visible_base: u32) {
     let g = node_batch[slot];
     if g == 0xffffffffu { return; }
 
+    if !in_view(slot) { return; }
+    let j = atomicAdd(&indirect[draw_base + g].instance_count, 1u);
+    visible[visible_base + batch_base[g] + j] = slot;
+}
+
+fn in_view(slot: u32) -> bool {
     let sphere = geometries[meshes[slot].geometry];
     let w = worlds[slot];
     let center = transform(w, sphere.xyz);
@@ -37,8 +43,38 @@ fn compact(id: vec3u, groups: vec3u, draw_base: u32, visible_base: u32) {
     let radius = sphere.w * sqrt(max(scale2.x, max(scale2.y, scale2.z)));
     for (var i = 0u; i < 6u; i++) {
         let plane = frame.planes[i];
-        if dot(plane.xyz, center) + plane.w < -radius { return; }
+        if dot(plane.xyz, center) + plane.w < -radius { return false; }
     }
-    let j = atomicAdd(&indirect[draw_base + g].instance_count, 1u);
-    visible[visible_base + batch_base[g] + j] = slot;
+    return true;
+}
+
+@group(0) @binding(8) var<storage, read> items: array<ClusterItem>;
+@group(0) @binding(9) var<storage, read> triangles: array<u32>;
+// Visible nodes, for statistics only.
+@group(0) @binding(10) var<storage, read_write> seen: atomic<u32>;
+@group(0) @binding(11) var<storage, read_write> indices: array<u32>;
+
+var<workgroup> hidden: bool;
+
+// Every cluster owns fixed index slots, so triangles keep one order in every frame.
+// A culled cluster repeats one corner: the triangles cover no pixels.
+@compute @workgroup_size(128)
+fn cull_clusters(@builtin(workgroup_id) group: vec3u, @builtin(num_workgroups) groups: vec3u,
+                 @builtin(local_invocation_index) lane: u32) {
+    let id = group.x + group.y * groups.x;
+    if id >= arrayLength(&items) { return; }
+    let item = items[id];
+    if lane == 0u {
+        hidden = !in_view(item.node);
+        // Each node occupies one contiguous run of items.
+        if !hidden && (id == 0u || items[id - 1u].node != item.node) { atomicAdd(&seen, 1u); }
+    }
+    workgroupBarrier();
+    if lane >= item.count { return; }
+    let tri = select(triangles[item.triangle + lane], 0u, hidden);
+    let dst = item.index + 3u * lane;
+    let high = id << 8u;
+    indices[dst] = high | (tri & 255u);
+    indices[dst + 1u] = high | ((tri >> 8u) & 255u);
+    indices[dst + 2u] = high | (tri >> 16u);
 }

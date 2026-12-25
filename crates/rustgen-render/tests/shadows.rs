@@ -4,7 +4,7 @@ mod support;
 use glam::{Quat, Vec3};
 use image::RgbaImage;
 use rustgen_core::*;
-use rustgen_render::{FrameStats, Renderer};
+use rustgen_render::{Clustering, FrameStats, Renderer};
 use support::Target;
 use wgpu::TextureFormat::Rgba8Unorm;
 
@@ -491,9 +491,9 @@ fn groups_only_depend_on_shadow_state_and_static_frames_upload_nothing() {
         }
     }
     let stats = t.draw(&mut scene);
-    assert_eq!((stats.shadow_views, stats.shadow_draws), (1, 2000));
+    assert_eq!((stats.shadow_views, stats.shadow_draws), (1, 1));
     let stats = t.draw(&mut scene);
-    assert_eq!((stats.shadow_views, stats.shadow_draws), (0, 2000));
+    assert_eq!((stats.shadow_views, stats.shadow_draws), (0, 1));
     assert!(!stats.bundle_recorded);
     assert_eq!(stats.uploaded_bytes, 0);
 }
@@ -572,4 +572,158 @@ fn empty_maps_and_unshadowed_lights() {
     let reference = t.image(&mut scene);
     assert_eq!(both.get_pixel(112, 128), reference.get_pixel(112, 128));
     assert!(both.get_pixel(112, 128)[1] > 150 && both.get_pixel(112, 128)[2] > 130);
+}
+
+#[test]
+fn clustered_materials_and_seven_shadow_views_match_instancing() {
+    let Stage { mut scene, .. } = cube();
+    scene.lights.push(Light::Point {
+        color: Vec3::ONE,
+        intensity: 1.,
+        distance: 16.,
+        decay: 0.,
+        position: Vec3::new(-1., 2., 5.),
+        shadow: Some(Shadow {
+            map_size: 128,
+            far: 12.,
+            ..Default::default()
+        }),
+    });
+    let mut mask = mask_texture(&mut scene);
+    let uv0 = mask;
+    mask.uv_set = 1;
+    mask.transform[0] = [-0.8, 0., 0.9];
+    let map = Map::new(scene.add_texture(Texture::new(1, 1, [160, 192, 228, 255], false)));
+    let mut shaded = Material::standard(Vec3::ONE);
+    shaded.vertex_colors = true;
+    shaded.color_map = Some(mask);
+    shaded.normal_map = Some(map);
+    shaded.metal_rough_map = Some(map);
+    shaded.occlusion_map = Some(map);
+    shaded.emissive_map = Some(map);
+    shaded.emissive = Vec3::splat(0.1);
+    shaded.side = Side::Double;
+    shaded.alpha = Alpha::Mask(0.5);
+    let mut basic = Material::basic(Vec3::Y);
+    basic.color_map = Some(uv0);
+    basic.side = Side::Double;
+    basic.alpha = Alpha::Mask(0.5);
+    let mut glass = Material::basic(Vec3::Z);
+    glass.side = Side::Double;
+    glass.opacity = 0.35;
+    glass.alpha = Alpha::Blend;
+    for (i, mut m) in [shaded.clone(), shaded, basic, glass]
+        .into_iter()
+        .enumerate()
+    {
+        let mut g = Geometry::plane(1.8, 1.8, 12, 12);
+        g.ext = g
+            .vertices
+            .iter()
+            .map(|v| VertexExt {
+                color: [v.uv[0], 0.6, 1., 1.],
+                tangent: if i == 0 { [0., 1., 0., 1.] } else { [0.; 4] },
+                uv1: [v.uv[1], v.uv[0]],
+            })
+            .collect();
+        m.flat_shading = i == 1;
+        let material = scene.add_material(m);
+        let geometry = scene.add_geometry(g);
+        let pos = Vec3::new((i % 2) as f32 * 4. - 2., (i / 2) as f32 * 4. - 2., 1.);
+        let id = scene.add_mesh(None, Transform::at(pos), geometry, material);
+        scene.set_shadow(id, true, true).unwrap();
+    }
+    let mut t = Test::new();
+    t.renderer.set_clustering(Clustering::Never);
+    let reference = t.image(&mut scene);
+    t.renderer.set_clustering(Clustering::Always);
+    let stats = t.draw(&mut scene);
+    assert_eq!((stats.shadow_views, stats.shadow_draws), (7, 4));
+    assert_eq!(stats.draw_calls, 7);
+    assert!(reference == t.target.pixels());
+    assert_eq!(pollster::block_on(t.renderer.read_visible_count()), 6);
+    let second = t.draw(&mut scene);
+    assert_eq!((second.uploaded_bytes, second.shadow_views), (0, 0));
+    assert!(!second.bundle_recorded);
+    assert!(reference == t.target.pixels());
+}
+
+#[test]
+fn clustered_edits_and_scene_switches_match_fresh_renderer() {
+    let Stage {
+        mut scene,
+        blocker,
+        material,
+        ..
+    } = cube();
+    let mut t = Test::new();
+    t.renderer.set_clustering(Clustering::Always);
+    t.check(&mut scene, 1);
+    scene.set_visible(blocker, false).unwrap();
+    t.check(&mut scene, 1);
+    scene.set_visible(blocker, true).unwrap();
+    scene.material_mut(material).vertex_colors = true;
+    t.check(&mut scene, 1);
+    scene.material_mut(material).side = Side::Double;
+    t.check(&mut scene, 1);
+    let g = scene.add_geometry(Geometry::sphere(0.8, 24, 20));
+    let id = scene.add_mesh(None, Transform::at(Vec3::new(-2., 0., 2.)), g, material);
+    scene.set_shadow(id, true, true).unwrap();
+    t.check(&mut scene, 1);
+    scene.remove(blocker).unwrap();
+    t.check(&mut scene, 1);
+    let mut other = stage(Geometry::cuboid(2., 0.5, 1.)).scene;
+    t.check(&mut other, 1);
+    t.check(&mut scene, 1);
+    for mode in [Clustering::Never, Clustering::Auto, Clustering::Always] {
+        t.renderer.set_clustering(mode);
+        t.check(&mut scene, 1);
+    }
+}
+
+#[test]
+fn auto_mixed_shadow_slices_and_partial_refresh() {
+    let Stage {
+        mut scene,
+        material,
+        ..
+    } = stage(Geometry::sphere(0.8, 32, 24));
+    scene.lights.push(Light::Point {
+        color: Vec3::ONE,
+        intensity: 1.,
+        distance: 12.,
+        decay: 0.,
+        position: Vec3::new(2., 2., 5.),
+        shadow: Some(Shadow {
+            map_size: 64,
+            far: 10.,
+            ..Default::default()
+        }),
+    });
+    // The large caster remains instanced. Each of the small casters has
+    // a different geometry, but all use the same shadow class.
+    for i in 0..200 {
+        let g = scene.add_geometry(Geometry::cuboid(0.18, 0.18, 0.2));
+        let pos = Vec3::new((i % 20) as f32 * 0.3 - 3., (i / 20) as f32 * 0.3 + 1., 1.);
+        let id = scene.add_mesh(None, Transform::at(pos), g, material);
+        scene.set_shadow(id, true, false).unwrap();
+    }
+    let mut t = Test::new();
+    let stats = t.draw(&mut scene);
+    assert_eq!(
+        (stats.draw_calls, stats.shadow_draws, stats.shadow_views),
+        (3, 2, 7)
+    );
+    // Only the directional map is dirty. The point maps must stay intact.
+    shadow(&mut scene.lights[1]).far += 1.;
+    let stats = t.draw(&mut scene);
+    assert_eq!(stats.shadow_views, 1);
+    let mixed = t.target.pixels();
+    t.renderer.set_clustering(Clustering::Never);
+    let stats = t.draw(&mut scene);
+    assert_eq!(
+        (stats.draw_calls, stats.shadow_draws, stats.shadow_views),
+        (202, 201, 7)
+    );
+    assert!(mixed == t.target.pixels());
 }

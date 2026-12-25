@@ -6,7 +6,7 @@ use pollster::block_on;
 use rustgen_core::{
     Geometry, Light, Material, PerspectiveCamera, Scene, Shading, Side, Transform, material::hex,
 };
-use rustgen_render::{FrameStats, Renderer};
+use rustgen_render::{Clustering, FrameStats, Renderer};
 use support::Target;
 use wgpu::TextureFormat::{Rgba8Unorm, Rgba8UnormSrgb};
 
@@ -725,7 +725,7 @@ fn two_thousand_geometries_bundle_and_frustum() {
             c.target.x = 2.;
         }
         let stats = render(&mut renderer, &target, &mut s, &c);
-        assert_eq!(stats.draw_calls, 2000);
+        assert_eq!(stats.draw_calls, 1);
         if frame != 0 {
             assert_eq!(stats.uploaded_bytes, 0);
         }
@@ -764,10 +764,10 @@ fn five_thousand_static_draws_reuse_one_recording() {
     let mut draw = |s: &mut Scene| render(&mut renderer, &target, s, &camera());
     let first = draw(&mut s);
     assert!(first.bundle_recorded);
-    assert_eq!(first.draw_calls, 5000);
+    assert_eq!(first.draw_calls, 1);
     let second = draw(&mut s);
     assert!(!second.bundle_recorded);
-    assert_eq!(second.draw_calls, 5000);
+    assert_eq!(second.draw_calls, 1);
     assert_eq!(second.uploaded_bytes, 0);
     s.material_mut(m).color = Vec3::Y;
     assert!(!draw(&mut s).bundle_recorded);
@@ -805,4 +805,168 @@ fn mapped_blend_uses_sphere_depth_and_refreshes_after_alpha_changes() {
     let [r, _, b, _] = center(&mut renderer, &target, &mut s);
     assert!(r.abs_diff(137) <= 1 && b.abs_diff(224) <= 1, "{r} {b}");
     assert_eq!(block_on(renderer.read_visible_count()), 2);
+}
+
+#[test]
+fn clustered_visibility_counts_nodes_across_workgroups() {
+    let (target, mut renderer) = Target::new(64, 64, Rgba8Unorm);
+    renderer.set_clustering(Clustering::Always);
+    let mut s = Scene::new();
+    let g = s.add_geometry(Geometry::sphere(0.4, 16, 12));
+    let m = s.add_material(Material::basic(Vec3::Y));
+    let mut seed = 81u32;
+    let mut random = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed as f32 / u32::MAX as f32 - 0.5) * 20.
+    };
+    let centers: Vec<_> = (0..300)
+        .map(|_| {
+            let p = Vec3::new(random(), random(), random());
+            s.add_mesh(None, Transform::at(p), g, m);
+            p
+        })
+        .collect();
+    let [x, y, z, r] = s.geometries()[0].sphere;
+    for i in -2..=2 {
+        let mut c = camera();
+        c.position.x = i as f32 * 4.;
+        let f = c.frustum();
+        let expected = centers
+            .iter()
+            .filter(|&&p| f.intersects_sphere(p + Vec3::new(x, y, z), r))
+            .count();
+        render(&mut renderer, &target, &mut s, &c);
+        assert_eq!(block_on(renderer.read_visible_count()), expected as u32);
+    }
+}
+
+#[test]
+fn clustered_last_item_in_second_dispatch_row() {
+    let (target, mut renderer) = Target::new(16, 16, Rgba8Unorm);
+    renderer.set_clustering(Clustering::Always);
+    let mut s = Scene::with_capacity(65537);
+    let g = s.add_geometry(Geometry::plane(2., 2., 1, 1));
+    let m = s.add_material(Material::basic(Vec3::X));
+    for _ in 0..65536 {
+        s.add_mesh(None, Transform::at(Vec3::X * 100.), g, m);
+    }
+    let last = s.add_mesh(None, Transform::default(), g, m);
+    render(&mut renderer, &target, &mut s, &camera());
+    assert_eq!(block_on(renderer.read_visible_count()), 1);
+    assert_eq!(target.pixels().get_pixel(8, 8).0, [255, 0, 0, 255]);
+    s.transform_mut(last).position.x = 100.;
+    let stats = render(&mut renderer, &target, &mut s, &camera());
+    assert_eq!(stats.uploaded_bytes, 48);
+    assert!(!stats.bundle_recorded);
+    assert_eq!(block_on(renderer.read_visible_count()), 0);
+}
+
+#[test]
+fn auto_mixes_four_large_groups_with_two_cluster_classes() {
+    let (target, mut renderer) = Target::new(128, 128, Rgba8Unorm);
+    let mut s = Scene::new();
+    let a = s.add_material(Material::basic(Vec3::X));
+    let mut blue = Material::basic(Vec3::Z);
+    blue.side = Side::Double;
+    let b = s.add_material(blue);
+    let c = camera();
+    let add_large = |s: &mut Scene, row| {
+        let g = s.add_geometry(Geometry::plane(0.2, 0.2, 1, 1));
+        for i in 0..1000 {
+            let pos = Vec3::new(i as f32 * 0.25 - 2., -2. + row as f32 * 0.25, 0.);
+            s.add_mesh(None, Transform::at(pos), g, a);
+        }
+    };
+    for row in 0..4 {
+        add_large(&mut s, row);
+    }
+    assert_eq!(render(&mut renderer, &target, &mut s, &c).draw_calls, 4);
+    for i in 0..200 {
+        let g = s.add_geometry(Geometry::plane(0.15, 0.15, 1, 1));
+        let pos = Vec3::new((i % 20) as f32 * 0.2 - 2., (i / 20) as f32 * 0.2, 0.);
+        s.add_mesh(None, Transform::at(pos), g, if i % 2 == 0 { a } else { b });
+    }
+    // A surviving instanced group after the compacted range.
+    add_large(&mut s, 4);
+    let stats = render(&mut renderer, &target, &mut s, &c);
+    assert_eq!(stats.draw_calls, 7);
+    let pixels = target.pixels();
+    let visible = block_on(renderer.read_visible_count());
+    renderer.set_clustering(Clustering::Never);
+    assert_eq!(render(&mut renderer, &target, &mut s, &c).draw_calls, 205);
+    assert_eq!(block_on(renderer.read_visible_count()), visible);
+    assert!(target.pixels() == pixels);
+}
+
+#[test]
+fn empty_and_degenerate_clusters_do_not_issue_draws() {
+    let (target, mut renderer) = Target::new(16, 16, Rgba8Unorm);
+    renderer.set_clustering(Clustering::Always);
+    let mut s = Scene::new();
+    let a = s.add_material(Material::basic(Vec3::X));
+    let mut plane = Geometry::plane(2., 2., 1, 1);
+    plane.indices = vec![0, 1, 0, 2, 2, 2];
+    for shape in [Geometry::new(vec![], vec![]), plane] {
+        let g = s.add_geometry(shape);
+        s.add_mesh(None, Transform::default(), g, a);
+    }
+    let stats = render(&mut renderer, &target, &mut s, &camera());
+    assert_eq!(stats.draw_calls, 0);
+    assert_eq!(block_on(renderer.read_visible_count()), 0);
+}
+
+// Equal depths resolve by draw order, so that order must not depend on the GPU schedule.
+#[test]
+fn clustered_coplanar_surfaces_do_not_flicker() {
+    let (target, mut renderer) = Target::new(512, 512, Rgba8Unorm);
+    let mut s = Scene::new();
+    let colors = [Vec3::X, Vec3::Y].map(|c| s.add_material(Material::basic(c)));
+    for i in 0..225 {
+        let at = Vec3::new((i % 15) as f32 - 7., (i / 15) as f32 - 7., 0.) * 0.38;
+        for (k, m) in colors.into_iter().enumerate() {
+            let size = 0.3 + 0.0001 * (2 * i + k) as f32;
+            let g = s.add_geometry(Geometry::plane(
+                size,
+                size,
+                1 + (i % 5) as u32,
+                1 + k as u32,
+            ));
+            s.add_mesh(None, Transform::at(at), g, m);
+        }
+    }
+    for mode in [Clustering::Never, Clustering::Auto, Clustering::Always] {
+        renderer.set_clustering(mode);
+        render(&mut renderer, &target, &mut s, &camera());
+        let first = target.pixels();
+        for _ in 0..12 {
+            render(&mut renderer, &target, &mut s, &camera());
+            assert!(target.pixels() == first, "{mode:?}");
+        }
+    }
+}
+
+#[test]
+fn replaced_scene_at_the_same_address_is_uploaded_again() {
+    let build = |extra: usize| {
+        let mut s = Scene::new();
+        let m = s.add_material(Material::basic(Vec3::ONE));
+        for i in 0..=extra {
+            let g = s.add_geometry(Geometry::plane(1. + extra as f32, 1., 1, 1));
+            s.add_mesh(None, Transform::at(Vec3::Y * i as f32), g, m);
+        }
+        s
+    };
+    for mode in [Clustering::Never, Clustering::Always] {
+        let (target, mut renderer) = Target::new(64, 64, Rgba8Unorm);
+        renderer.set_clustering(mode);
+        let mut s = build(0);
+        render(&mut renderer, &target, &mut s, &camera());
+        s = build(2);
+        render(&mut renderer, &target, &mut s, &camera());
+        let reused = target.pixels();
+        let (target, mut renderer) = Target::new(64, 64, Rgba8Unorm);
+        renderer.set_clustering(mode);
+        render(&mut renderer, &target, &mut s, &camera());
+        assert!(reused == target.pixels(), "{mode:?}");
+    }
 }

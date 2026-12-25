@@ -3,6 +3,7 @@ mod buffers;
 mod bundle;
 mod cache;
 mod cluster;
+mod clustered;
 mod fullscreen;
 mod layout;
 mod pipeline;
@@ -29,7 +30,7 @@ pub struct FrameStats {
     pub draw_calls: u32,
     /// Shadow views redrawn this frame.
     pub shadow_views: u32,
-    /// Indirect draw groups per shadow view, including cached views.
+    /// Draw commands per shadow view, including cached views.
     pub shadow_draws: u32,
     /// A new opaque/masked render bundle was recorded this frame.
     pub bundle_recorded: bool,
@@ -38,7 +39,20 @@ pub struct FrameStats {
     pub nodes: u32,
 }
 
+/// Which opaque and shadow draw groups use triangle clusters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Clustering {
+    /// Combine small groups when there are enough to amortize culling.
+    #[default]
+    Auto,
+    /// Preserve instanced draws for all groups.
+    Never,
+    /// Combine every eligible group, irrespective of size.
+    Always,
+}
+
 pub struct Renderer {
+    cluster_cull: Option<clustered::Cull>,
     device: gpu::Device,
     queue: gpu::Queue,
     format: gpu::TextureFormat,
@@ -83,7 +97,10 @@ fn clear_color(color: glam::Vec3, encode: bool) -> gpu::Color {
 }
 
 fn dispatch_size(nodes: u32) -> (u32, u32) {
-    let groups = nodes.div_ceil(64);
+    dispatch_groups(nodes.div_ceil(64))
+}
+
+fn dispatch_groups(groups: u32) -> (u32, u32) {
     let rows = groups.div_ceil(65535).max(1);
     (groups.div_ceil(rows), rows)
 }
@@ -99,6 +116,7 @@ impl Renderer {
             queue,
             format,
             composite: None,
+            cluster_cull: None,
             opaque: Default::default(),
             transparent: Default::default(),
             pipelines,
@@ -108,6 +126,14 @@ impl Renderer {
             shadows: None,
             depth: None,
             size: (0, 0),
+        }
+    }
+
+    /// Regroup on the next frame when the clustering policy changes.
+    pub fn set_clustering(&mut self, mode: Clustering) {
+        if self.cache.clustering != mode {
+            self.cache.clustering = mode;
+            self.cache.regroup = true;
         }
     }
 
@@ -196,7 +222,9 @@ impl Renderer {
         pass.set_index_buffer(b.indices.slice(..), gpu::IndexFormat::Uint32);
         for run in &self.transparent.runs {
             let v = run.class.variant;
-            pass.set_pipeline(&pipelines.draw[&(v, run.back, gpu::TextureFormat::Rgba16Float)]);
+            pass.set_pipeline(
+                &pipelines.draw[&(v, run.back, gpu::TextureFormat::Rgba16Float, false)],
+            );
             if let Some(id) = run.class.set {
                 pass.set_bind_group(1, &self.cache.textures.groups[id], &[]);
             }
@@ -235,9 +263,9 @@ impl Renderer {
             bytes: 0,
             rebind: false,
         };
-        let changes = self
-            .cache
-            .sync(scene, &mut self.buffers, &self.pipelines.maps, &mut upload);
+        let mut changes =
+            self.cache
+                .sync(scene, &mut self.buffers, &self.pipelines.maps, &mut upload);
         let blend = !self.cache.layout.transparent.is_empty();
         let format = if blend {
             self.composite
@@ -263,14 +291,25 @@ impl Renderer {
                 .get_or_insert_with(|| shadow::Shadows::new(&self.device))
                 .sync(
                     scene,
-                    &changes,
+                    &mut changes,
                     &mut self.cache,
-                    &self.buffers,
+                    &mut self.buffers,
                     &self.pipelines,
                     &mut upload,
                 );
         } else {
             self.shadows = None;
+            self.cache.clusters.shadow = None;
+        }
+        if changes.refresh || upload.rebind {
+            self.cluster_cull = self.cache.clusters.main.as_ref().map(|batch| {
+                self.cache.clusters.bind(
+                    &self.device,
+                    &self.buffers,
+                    self.buffers.frame.as_entire_binding(),
+                    batch,
+                )
+            });
         }
         if upload.rebind {
             self.bindings = self.pipelines.bind(
@@ -294,7 +333,7 @@ impl Renderer {
                 &self.bindings.draw,
             );
         for run in &self.transparent.runs {
-            pipelines.ensure(&self.device, run.class.variant, run.back, format);
+            pipelines.ensure(&self.device, run.class.variant, run.back, format, None);
         }
         let frame = Frame {
             view: camera.view().to_cols_array_2d(),
@@ -312,6 +351,9 @@ impl Renderer {
             (s.render(scene, &mut encoder, &mut upload), s.draws())
         });
         self.cull(&mut encoder, frame.nodes);
+        if let Some(clusters) = &self.cluster_cull {
+            clusters.run(&mut encoder);
+        }
         if blend {
             let composite = self.composite.as_ref().unwrap();
             self.draw(&mut encoder, &composite.view, scene.background);
@@ -321,7 +363,14 @@ impl Renderer {
         }
         self.queue.submit([encoder.finish()]);
         FrameStats {
-            draw_calls: (self.cache.layout.draws.len() + self.transparent.runs.len()) as u32,
+            draw_calls: (self.cache.layout.draws.len()
+                + self
+                    .cache
+                    .clusters
+                    .main
+                    .as_ref()
+                    .map_or(0, |b| b.keys.len())
+                + self.transparent.runs.len()) as u32,
             bundle_recorded,
             shadow_views,
             shadow_draws,
@@ -331,36 +380,45 @@ impl Renderer {
     }
 
     /// Visible nodes, counting double-sided transparent instances once.
+    /// Clusters skip nodes whose triangles are all degenerate; instanced draws count them.
     pub async fn read_visible_count(&self) -> u32 {
         let bytes = self.cache.layout.draws.len() as u64 * DRAW_SIZE;
-        if bytes == 0 {
-            return self.transparent.count();
+        let mut count = self.transparent.count();
+        if bytes != 0 {
+            count += self
+                .read_count(self.buffers.batches.indirect.slice(..bytes))
+                .await;
         }
+        if let Some(batch) = &self.cache.clusters.main {
+            count += self.read_count(batch.seen.slice(..)).await;
+        }
+        count
+    }
+
+    async fn read_count(&self, slice: gpu::BufferSlice<'_>) -> u32 {
         let state = Arc::new(Mutex::new((None, None::<Waker>)));
         let result = state.clone();
-        DownloadBuffer::read_buffer(
-            &self.device,
-            &self.queue,
-            &self.buffers.batches.indirect.slice(..bytes),
-            move |data| {
-                let count = data.map(|buffer| {
-                    buffer
-                        .as_chunks::<{ DRAW_SIZE as usize }>()
-                        .0
-                        .iter()
-                        .map(|draw| u32::from_le_bytes(draw[4..8].try_into().unwrap()))
-                        .sum::<u32>()
-                });
-                let wake = {
-                    let mut state = result.lock().unwrap();
-                    state.0 = Some(count);
-                    state.1.take()
-                };
-                if let Some(waker) = wake {
-                    waker.wake();
+        DownloadBuffer::read_buffer(&self.device, &self.queue, &slice, move |data| {
+            let count = data.map(|buffer| {
+                if buffer.len() == 4 {
+                    return u32::from_le_bytes(buffer[..].try_into().unwrap());
                 }
-            },
-        );
+                buffer
+                    .as_chunks::<{ DRAW_SIZE as usize }>()
+                    .0
+                    .iter()
+                    .map(|draw| u32::from_le_bytes(draw[4..8].try_into().unwrap()))
+                    .sum::<u32>()
+            });
+            let wake = {
+                let mut state = result.lock().unwrap();
+                state.0 = Some(count);
+                state.1.take()
+            };
+            if let Some(waker) = wake {
+                waker.wake();
+            }
+        });
         #[cfg(not(target_arch = "wasm32"))]
         self.device
             .poll(gpu::PollType::wait_indefinitely())
@@ -368,7 +426,7 @@ impl Renderer {
         std::future::poll_fn(|cx| {
             let mut state = state.lock().unwrap();
             if let Some(count) = state.0.take() {
-                Poll::Ready(count.unwrap() + self.transparent.count())
+                Poll::Ready(count.unwrap())
             } else {
                 state.1 = Some(cx.waker().clone());
                 Poll::Pending

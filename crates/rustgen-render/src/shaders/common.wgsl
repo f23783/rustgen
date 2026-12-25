@@ -29,3 +29,11 @@ fn transform(w: World, position: vec3f) -> vec3f {
     let p = vec4f(position, 1.0);
     return vec3f(dot(w.x, p), dot(w.y, p), dot(w.z, p));
 }
+
+struct ClusterItem {
+    node: u32,
+    vertex: u32,
+    triangle: u32,
+    index: u32,
+    count: u32,
+}

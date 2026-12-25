@@ -1,7 +1,7 @@
 /-
   Kümeli çizim. Küçük geometriler en çok 128 üçgenlik, 256 köşelik kümelere bölünür.
-  Compute, görünür kümelerin indekslerini tek tampona yazar: indeks = öğe * 256 + küme içi köşe.
-  Sayılan işlem: bir küme sınaması (görünüm başına öğe sayısı) ve bir indeks yazımı.
+  Compute, bütün kümelerin indekslerini sabit yerlerine yazar: indeks = öğe * 256 + küme içi köşe.
+  Sayılan işlem: bir indeks yazımı.
 -/
 import LeanAlgo.Layout
 namespace LeanAlgo.Cluster
@@ -17,34 +17,23 @@ theorem decode {item v : Nat} (h : v < 256) : encode item v / 256 = item ∧ enc
 theorem fits {item v : Nat} (h : v < 256) (hi : item < 2 ^ 24) : encode item v < 2 ^ 32 := by
   unfold encode; omega
 
-/-- Bir görünümde yazılan indeks sayısı: görünür kümelerin üçgenleri × 3. -/
-def emit : List (Bool × Nat) → Costed Nat
-  | [] => pure 0
-  | (seen, t) :: cs => do
-      let n ← emit cs
-      if seen then
-        tick (3 * t)
-        pure (n + 3 * t)
-      else pure n
+/-- Her kümenin indeks yeri sabittir: önceki kümelerin üçgenleri × 3. Elenen küme boş üçgen yazar. -/
+def slot (t : Nat → Nat) (i : Nat) : Nat := Layout.base (fun k => 3 * t k) i
 
-def spec (cs : List (Bool × Nat)) : Nat := (cs.map fun c => if c.1 then 3 * c.2 else 0).sum
+/-- Sıra GPU zamanlamasından bağımsızdır: küçük numaralı kümenin bütün yazdıkları öncedir. -/
+theorem slot_order (t : Nat → Nat) {i j x : Nat} (h : i < j) (hx : x < 3 * t i) :
+    slot t i + x < slot t j :=
+  Nat.lt_of_lt_of_le (Nat.add_lt_add_left hx _) (Layout.disjoint (fun k => 3 * t k) h)
 
-theorem emit_correct (cs : List (Bool × Nat)) : (emit cs).val = spec cs := by
-  induction cs with
-  | nil => rfl
-  | cons c cs ih => obtain ⟨b, t⟩ := c; cases b <;> simp_all [emit, spec, Nat.add_comm]
+/-- Görünürlükten bağımsız kesin maliyet: üçgen başına 3 indeks yazımı. -/
+def fill (t : Nat → Nat) : Nat → Costed Unit
+  | 0 => pure ()
+  | n + 1 => do fill t n; tick (3 * t n)
 
-theorem emit_cost (cs : List (Bool × Nat)) : (emit cs).cost = spec cs := by
-  induction cs with
-  | nil => rfl
-  | cons c cs ih => obtain ⟨b, t⟩ := c; cases b <;> simp_all [emit, spec, Nat.add_comm]
-
-/-- Yazılan indeks sayısı, bütün kümelerin toplamını (tampon boyunu) aşmaz. -/
-theorem emit_le (cs : List (Bool × Nat)) : (emit cs).val ≤ 3 * (cs.map Prod.snd).sum := by
-  rw [emit_correct]
-  induction cs with
-  | nil => simp [spec]
-  | cons c cs ih => obtain ⟨b, t⟩ := c; cases b <;> simp_all [spec] <;> omega
+theorem fill_cost (t : Nat → Nat) (n : Nat) : (fill t n).cost = slot t n := by
+  induction n with
+  | zero => rfl
+  | succ n ih => simp [fill, slot, Layout.base] at *; omega
 
 /-- Çizim komutu sayısı: eskiden grup sayısı G, şimdi sınıf sayısı C. Her sınıfta en az bir grup varsa artmaz. -/
 theorem draws_le (groups : List Nat) (h : ∀ g ∈ groups, 1 ≤ g) : groups.length ≤ groups.sum := by

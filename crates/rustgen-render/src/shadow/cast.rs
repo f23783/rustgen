@@ -1,6 +1,6 @@
 use crate::{
     SceneCache,
-    bundle::Command,
+    bundle::{Command, Commands},
     layout::{BLEND, Layout},
 };
 use rustgen_core::{Alpha, Map, Material, Scene, Side, Vertex, VertexExt};
@@ -106,6 +106,21 @@ impl Casters {
         (dirty, false)
     }
 
+    pub fn cluster(
+        &mut self,
+        scene: &Scene,
+        cache: &mut SceneCache,
+        upload: &mut crate::Upload<'_>,
+    ) -> bool {
+        cache.clusters.group(
+            scene,
+            &mut self.layout,
+            cache.clustering,
+            |key| self.classes[key].0.uv == Some(1),
+            upload,
+        )
+    }
+
     pub fn group(
         &mut self,
         scene: &Scene,
@@ -137,7 +152,7 @@ impl Casters {
 pub struct CastPipelines {
     pub layout: gpu::BindGroupLayout,
     module: gpu::ShaderModule,
-    pipelines: HashMap<Variant, gpu::RenderPipeline>,
+    pipelines: HashMap<(Variant, bool), gpu::RenderPipeline>,
 }
 
 impl CastPipelines {
@@ -172,6 +187,7 @@ impl CastPipelines {
             source: gpu::ShaderSource::Wgsl(
                 concat!(
                     include_str!("../shaders/common.wgsl"),
+                    include_str!("../shaders/cluster.wgsl"),
                     include_str!("../shaders/cast.wgsl")
                 )
                 .into(),
@@ -190,25 +206,26 @@ impl CastPipelines {
         maps: &gpu::BindGroupLayout,
         casters: &Casters,
         cache: &SceneCache,
-    ) -> Vec<Command> {
-        casters
-            .layout
-            .variants
-            .iter()
-            .zip(&casters.layout.bases)
-            .map(|(&key, &base)| {
+    ) -> Commands {
+        Commands::new(
+            &casters.layout,
+            cache.clusters.shadow.as_ref(),
+            |key, base, clusters| {
                 let (variant, set) = casters.classes[key];
-                let pipeline = self.pipelines.entry(variant).or_insert_with(|| {
-                    create_pipeline(device, &self.module, &self.layout, maps, variant)
-                });
+                let pipeline = self
+                    .pipelines
+                    .entry((variant, clusters.is_some()))
+                    .or_insert_with(|| {
+                        create_pipeline(device, &self.module, &self.layout, maps, variant, clusters)
+                    });
                 Command {
                     pipeline: pipeline.clone(),
                     maps: set.map(|id| cache.textures.groups[id].clone()),
                     base,
-                    ext: variant.uv == Some(1),
+                    ext: clusters.is_none() && variant.uv == Some(1),
                 }
-            })
-            .collect()
+            },
+        )
     }
 }
 
@@ -218,12 +235,17 @@ fn create_pipeline(
     layout: &gpu::BindGroupLayout,
     maps: &gpu::BindGroupLayout,
     v: Variant,
+    clusters: Option<&gpu::BindGroupLayout>,
 ) -> gpu::RenderPipeline {
     let masked = v.uv.is_some();
-    let layouts = [Some(layout), Some(maps)];
+    let layouts = [Some(layout), masked.then_some(maps), clusters];
     let layout = device.create_pipeline_layout(&gpu::PipelineLayoutDescriptor {
         label: Some("cast"),
-        bind_group_layouts: &layouts[..1 + usize::from(masked)],
+        bind_group_layouts: &layouts[..if clusters.is_some() {
+            3
+        } else {
+            1 + usize::from(masked)
+        }],
         immediate_size: 0,
     });
     let attributes = [
@@ -264,9 +286,19 @@ fn create_pipeline(
         layout: Some(&layout),
         vertex: gpu::VertexState {
             module,
-            entry_point: Some(if masked { "masked" } else { "solid" }),
+            entry_point: Some(match (clusters.is_some(), v.uv) {
+                (false, None) => "solid",
+                (false, Some(_)) => "masked",
+                (true, None) => "clustered_solid",
+                (true, Some(1)) => "clustered_masked_ext",
+                (true, Some(_)) => "clustered_masked",
+            }),
             compilation_options: Default::default(),
-            buffers: &buffers[..2 + usize::from(v.uv == Some(1))],
+            buffers: if clusters.is_some() {
+                &[]
+            } else {
+                &buffers[..2 + usize::from(v.uv == Some(1))]
+            },
         },
         primitive: gpu::PrimitiveState {
             cull_mode: (!v.double).then_some(gpu::Face::Front),

@@ -14,12 +14,16 @@ pub struct Changes {
     pub materials: bool,
     pub lights: bool,
     pub refresh: bool,
+    pub fallback: bool,
 }
 
 #[derive(Default)]
 pub struct SceneCache {
     pub layout: Layout,
-    identity: Option<(usize, usize)>,
+    pub clusters: crate::clustered::State,
+    pub clustering: crate::Clustering,
+    pub regroup: bool,
+    identity: Option<u64>,
     structure_version: u64,
     geometry_version: u64,
     texture_version: u64,
@@ -159,6 +163,13 @@ impl SceneCache {
         (regroup, membership)
     }
 
+    pub fn restore_main(&mut self, scene: &Scene, b: &mut Buffers, upload: &mut Upload<'_>) {
+        self.clusters.clear();
+        self.layout
+            .group(scene.mesh_refs(), &self.keys, &self.geometry_draws, false);
+        upload.rebind |= b.batches.update(&self.layout, 1, upload);
+    }
+
     pub fn sync(
         &mut self,
         scene: &Scene,
@@ -166,29 +177,19 @@ impl SceneCache {
         layout: &wgpu::BindGroupLayout,
         upload: &mut Upload<'_>,
     ) -> Changes {
-        // Geometry storage is independent of node storage (which can reallocate on add).
-        let identity = (
-            scene as *const Scene as usize,
-            scene.geometries().as_ptr() as usize,
-        );
-        let fresh = self.identity.is_none_or(|(scene_ptr, geo_ptr)| {
-            (scene_ptr != identity.0 && geo_ptr != identity.1)
-                || (geo_ptr != identity.1 && self.geometry_version == scene.geometry_version())
-                || scene.geometry_version() < self.geometry_version
-                || scene.texture_version() < self.texture_version
-                || scene.structure_version() < self.structure_version
-                || scene.material_version() < self.material_version
-        });
-        self.identity = Some(identity);
+        let fresh = self.identity.replace(scene.id()) != Some(scene.id());
         let changed = fresh || self.structure_version != scene.structure_version();
         let world = self.world_version != scene.world_version();
         let materials = fresh || self.material_version != scene.material_version();
         let lights = scene.lights != self.lights;
-        let mut regroup = changed;
+        let forced = std::mem::take(&mut self.regroup);
+        let mut regroup = changed || forced;
+        let mut fallback = false;
         let mut membership = changed;
         let mut record = false;
         if fresh {
             self.textures = Textures::default();
+            self.clusters.clear();
         }
         if fresh || self.geometry_version != scene.geometry_version() {
             let old = (b.vertices.size(), b.indices.size());
@@ -236,6 +237,16 @@ impl SceneCache {
                 self.layout
                     .group(scene.mesh_refs(), &self.keys, &self.geometry_draws, false);
             }
+            fallback = !self.clusters.group(
+                scene,
+                &mut self.layout,
+                self.clustering,
+                |key| self.by_key[key].variant.ext,
+                upload,
+            );
+            if fallback {
+                self.clusters.clear();
+            }
             upload.rebind |= b.batches.update(&self.layout, 1, upload);
         }
         if lights {
@@ -247,7 +258,8 @@ impl SceneCache {
             upload.replace(&mut b.lights, &self.packed_lights);
         }
         Changes {
-            structure: changed,
+            structure: changed || forced || fallback,
+            fallback,
             world,
             materials,
             lights,

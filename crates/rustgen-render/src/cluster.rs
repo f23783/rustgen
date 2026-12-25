@@ -1,7 +1,6 @@
 //! CPU side of the cluster path: geometries drawn only a few times are cut into
 //! small triangle clusters, so one indirect draw per class replaces one per geometry.
 //! Measurements behind the constants: bench/deney/RAPOR.md.
-#![allow(dead_code)] // Until the renderer uses this module.
 
 use crate::layout::Layout;
 use bytemuck::{Pod, Zeroable};
@@ -10,9 +9,9 @@ use std::ops::Range;
 
 /// Workgroup size: one invocation writes one triangle.
 pub const TRIANGLES: usize = 128;
-/// A GPU index is `visible cluster << 8 | local vertex`.
+/// A GPU index is `item << 8 | local vertex`.
 pub const VERTICES: usize = 256;
-/// Visible cluster numbers have the remaining 24 bits.
+/// Item numbers have the remaining 24 bits.
 pub const MAX_ITEMS: usize = 1 << 24;
 /// Above this many triangles (instances × triangles) one instanced draw is cheaper.
 /// Measured break-even: 700 to 1400, with 352-triangle spheres on one GPU.
@@ -29,8 +28,11 @@ pub struct Item {
     pub vertex: u32,
     /// First triangle in `Clusters::triangles`.
     pub triangle: u32,
-    /// Triangle count (1..=128) in the low 8 bits, index into `Items::classes` above.
-    pub packed: u32,
+    /// First index this cluster writes. Fixed, so draw order never depends on the GPU
+    /// schedule; culled clusters write degenerate triangles here.
+    pub index: u32,
+    /// Triangles, 1..=128.
+    pub count: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,7 +175,7 @@ pub fn select(instances: &[u32], triangles: &[u32]) -> Vec<bool> {
 pub struct ClassSlice {
     /// Value from `Layout::variants`: selects the pipeline and maps.
     pub key: usize,
-    /// First index. The slice holds `3 * triangles` indices when nothing is culled.
+    /// First index. The slice always holds `3 * triangles` indices.
     pub first_index: u32,
     pub triangles: u32,
 }
@@ -226,6 +228,7 @@ pub fn items(
     let mut class_of_key = vec![NONE; layout.variants.iter().max().map_or(0, |k| k + 1)];
     let mut class = vec![0; groups];
     let mut cursor = vec![0usize; groups];
+    let mut index = vec![0u32; groups];
     let mut totals: Vec<u64> = Vec::new();
     let mut len = 0u64;
     for g in order {
@@ -247,6 +250,8 @@ pub fn items(
         class[g] = *id;
         cursor[g] = len as usize;
         len += instances[g] * parts.len() as u64;
+        // Relative to the class slice until the slices are placed. Overflow is refused below.
+        index[g] = (totals[*id as usize] * 3) as u32;
         totals[*id as usize] +=
             instances[g] * parts.iter().map(|c| u64::from(c.count)).sum::<u64>();
     }
@@ -261,6 +266,12 @@ pub fn items(
         first_index += 3 * slice.triangles;
     }
 
+    for g in used() {
+        if let Some(slice) = classes.get(class[g] as usize) {
+            index[g] += slice.first_index;
+        }
+    }
+
     let mut items = vec![Item::zeroed(); len as usize];
     for (node, (&g, mesh)) in nodes() {
         let g = g as usize;
@@ -272,8 +283,10 @@ pub fn items(
                 node: node as u32,
                 vertex: c.vertex,
                 triangle: c.triangle,
-                packed: c.count | class[g] << 8,
+                index: index[g],
+                count: c.count,
             };
+            index[g] += 3 * c.count;
         }
     }
     Some(Items { items, classes })
@@ -490,8 +503,13 @@ mod tests {
 
         let mut drawn: HashMap<u32, Vec<[Vertex; 3]>> = HashMap::new();
         let mut totals = vec![0; out.classes.len()];
+        let mut ends: Vec<_> = out.classes.iter().map(|c| c.first_index).collect();
         for i in &out.items {
-            let (count, class) = (i.packed & 255, (i.packed >> 8) as usize);
+            let count = i.count;
+            let class = out.classes.partition_point(|c| c.first_index <= i.index) - 1;
+            // Slots are gapless and in item order.
+            assert_eq!(i.index, ends[class]);
+            ends[class] += 3 * count;
             totals[class] += count;
             let group = layout.node_batch[i.node as usize] as usize;
             assert_eq!(out.classes[class].key, layout.variants[group]);

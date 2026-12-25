@@ -4,7 +4,7 @@ mod sampling;
 use crate::{
     Buffers, DRAW_SIZE, Frame, Pipelines, SceneCache,
     buffers::{Batches, Upload, create_buffer, grow},
-    bundle::{self, Command},
+    bundle::{self, Commands},
     cache::Changes,
     dispatch_size,
     pipeline::{bind_cull, buffer},
@@ -16,6 +16,7 @@ use wgpu as gpu;
 
 struct Recording {
     cull: gpu::BindGroup,
+    clusters: Option<crate::clustered::Cull>,
     bundle: Option<gpu::RenderBundle>,
 }
 
@@ -28,7 +29,7 @@ pub struct Shadows {
     frames: gpu::Buffer,
     stride: u64,
     resources: Vec<gpu::Buffer>,
-    commands: Vec<Command>,
+    commands: Commands,
     recordings: Vec<Recording>,
     instances: u32,
 }
@@ -52,22 +53,22 @@ impl Shadows {
             ),
             stride,
             resources: vec![],
-            commands: vec![],
+            commands: Commands::default(),
             recordings: vec![],
             instances: 0,
         }
     }
 
     pub fn draws(&self) -> u32 {
-        self.commands.len() as u32
+        self.commands.list.len() as u32
     }
 
     pub fn sync(
         &mut self,
         scene: &Scene,
-        changes: &Changes,
+        changes: &mut Changes,
         cache: &mut SceneCache,
-        b: &Buffers,
+        b: &mut Buffers,
         p: &Pipelines,
         upload: &mut Upload<'_>,
     ) {
@@ -87,6 +88,12 @@ impl Shadows {
         };
         if regroup {
             self.casters.group(scene, cache, upload.device, &p.maps);
+            let had_clusters = cache.clusters.shadow.is_some();
+            if !changes.fallback && !self.casters.cluster(scene, cache, upload) {
+                cache.restore_main(scene, b, upload);
+                changes.refresh = true;
+            }
+            changes.refresh |= had_clusters || cache.clusters.shadow.is_some();
             self.batches.update(&self.casters.layout, views, upload);
         } else if resized {
             self.batches
@@ -108,7 +115,7 @@ impl Shadows {
     }
 
     fn offsets(&self, v: u32) -> (u32, u32) {
-        (v * self.draws(), v * self.instances)
+        (v * self.commands.instanced as u32, v * self.instances)
     }
 
     fn record(&mut self, device: &gpu::Device, cache: &SceneCache, b: &Buffers, p: &Pipelines) {
@@ -129,7 +136,7 @@ impl Shadows {
             batches.visible.clone(),
             batches.indirect.clone(),
         ];
-        if commands.iter().any(|cmd| cmd.ext) {
+        if commands.list.iter().any(|cmd| cmd.ext) {
             resources.push(b.ext.clone().unwrap());
         }
         let views = self.sampling.targets.len();
@@ -154,7 +161,7 @@ impl Shadows {
                 })
             };
             let cull = bind_cull(device, &self.cull, b, batches, frame());
-            let bundle = (!self.commands.is_empty()).then(|| {
+            let bundle = (!self.commands.list.is_empty()).then(|| {
                 let bind = device.create_bind_group(&gpu::BindGroupDescriptor {
                     label: Some("cast"),
                     layout: &self.pipelines.layout,
@@ -178,7 +185,16 @@ impl Shadows {
                     None,
                 )
             });
-            self.recordings.push(Recording { cull, bundle });
+            let clusters = cache
+                .clusters
+                .shadow
+                .as_ref()
+                .map(|batch| cache.clusters.bind(device, b, frame(), batch));
+            self.recordings.push(Recording {
+                cull,
+                clusters,
+                bundle,
+            });
         }
     }
 
@@ -189,7 +205,7 @@ impl Shadows {
         upload: &mut Upload<'_>,
     ) -> u32 {
         let mut updated = 0;
-        let draws = self.draws();
+        let draws = self.commands.instanced as u32;
         let bytes = u64::from(draws) * DRAW_SIZE;
         let (x, y) = dispatch_size(scene.len() as u32);
         for (v, (target, record)) in self
@@ -226,11 +242,14 @@ impl Shadows {
                     bytes,
                 );
             }
-            if x != 0 {
+            if x != 0 && bytes != 0 {
                 let mut pass = encoder.begin_compute_pass(&gpu::ComputePassDescriptor::default());
                 pass.set_pipeline(&self.cull);
                 pass.set_bind_group(0, &record.cull, &[]);
                 pass.dispatch_workgroups(x, y, 1);
+            }
+            if let Some(clusters) = &record.clusters {
+                clusters.run(encoder);
             }
             let mut pass = encoder.begin_render_pass(&gpu::RenderPassDescriptor {
                 label: Some("shadow"),

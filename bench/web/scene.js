@@ -36,9 +36,9 @@ export async function measure(draw, done, t00, canvas) {
   const run = async (ms, min, rec) => { const fly = [], t0 = performance.now(); let c = 0; while (performance.now() - t0 < ms || c < min) { const a = performance.now(); draw(k++ / 60); rec?.push(performance.now() - a); c++; fly.push(done()); if (fly.length >= 8) await fly.shift(); await tick(); } await Promise.all(fly); return (performance.now() - t0) / c; };
   await run(quick ? 100 : 900, 8); const motor = await run(quick ? 100 : 1500, 12, cpu);
   swap = true; document.body.append(canvas); for (let i = 0; i < 20; i++) { await raf(); draw(k++ / 60); }
-  const t0 = performance.now(), T = quick ? 60 : 1500; let n = 0; while (performance.now() - t0 < T || n < 12) { await raf(); draw(k++ / 60); n++; } await done(); const sunum = (performance.now() - t0) / n;
-  await raf(); draw(1); await done(); cpu.sort((a, b) => a - b); const r = x => +x.toFixed(3);
-  return { cpu: r(cpu[cpu.length >> 1]), motor: r(motor), sunum: r(sunum), samples: cpu.length, first: r(first) };
+  const t0 = performance.now(), T = quick ? 60 : 1500; let n = 0; const scpu = []; while (performance.now() - t0 < T || n < 12) { await raf(); const a = performance.now(); draw(k++ / 60); scpu.push(performance.now() - a); n++; } await done(); const sunum = (performance.now() - t0) / n;
+  await raf(); draw(1); await done(); for (const c of [cpu, scpu]) c.sort((a, b) => a - b); const r = x => +x.toFixed(3);
+  return { cpu: r(cpu[cpu.length >> 1]), motor: r(motor), sunum: r(sunum), sunumCpu: r(scpu[scpu.length >> 1]), samples: cpu.length, first: r(first) };
 }
 // Model sahneleri: ışık, kamera ve dönüş iki motorda aynı formülden gelir. side: kameranın gezdiği uzay.
 const orbit = t => [Math.sin(t * .5) * 3, 1, 11.5];

@@ -1,7 +1,10 @@
 use crate::{Geometry, Material, Shadow, Texture, TextureId};
 use bytemuck::{Pod, Zeroable};
 use glam::{Affine3A, Quat, Vec3};
-use std::ops::Range;
+use std::{
+    ops::Range,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 /// Kuşaklı tutamaç: silinen düğümün tutamacı yeni düğümü göstermez.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -139,8 +142,18 @@ struct Slot {
     visible: bool,
 }
 
+/// Her sahneye ayrı numara. Bellek adresi kimlik olamaz: aynı değişkene yeni sahne konabilir.
+struct SceneId(u64);
+impl Default for SceneId {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 #[derive(Default)]
 pub struct Scene {
+    id: SceneId,
     pub background: Vec3,
     pub lights: Vec<Light>,
     geometries: Vec<Geometry>,
@@ -498,6 +511,11 @@ impl Scene {
         Affine3A::from_cols_array(&[
             a[0], b[0], c[0], a[1], b[1], c[1], a[2], b[2], c[2], a[3], b[3], c[3],
         ])
+    }
+
+    /// Süreç boyunca tek. Sürüm sayaçları yalnız aynı kimlikte karşılaştırılabilir.
+    pub fn id(&self) -> u64 {
+        self.id.0
     }
 
     // --- çizici arayüzü: aşağıdaki diziler sıra (slot) ile dizinlenir, ebeveyn sırası < çocuk sırası ---

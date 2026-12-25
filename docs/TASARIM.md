@@ -16,8 +16,15 @@ Maliyet nesne sayısıyla büyür. rustgen'de:
 Aynı boyuttaki dokular bir `texture_2d_array` sayfasında toplanır; katman numarası malzeme tamponundadır. Farklı dokulu malzemeler böylece aynı grupta çizilir. Tarayıcıda bindless gerekmez.
 Opak çizimler `RenderBundle`'a bir kez kaydedilir; kare başına CPU maliyeti geometri çeşidinden bağımsızdır. Saydamlar CPU'da arkadan öne sıralanır.
 
+## Kümeli çizim (v0.4)
+Tarayıcıda darboğaz çizim komutu sayısıdır: komut başına ~0,17 µs, 2000 geometri × 7 görünüm = 14.000 komut (`bench/deney/RAPOR.md`).
+- Örnek × üçgen ≤ 1000 olan gruplar, en az 200 taneyse, kümelere (≤128 üçgen, ≤256 köşe) bölünür. Diğerleri örnekli yolda kalır.
+- Compute her görünümde kümeleri sınar ve ortak indeks tamponuna yazar: `öğe << 8 | köşe`. Sınıf (varyant + doku kümesi) başına tek çizim; köşe shader'ı düğümü ve köşeyi depolamadan okur.
+- Her kümenin indeks yeri **sabittir**, elenen küme boş üçgen yazar. Atomik yer ayırma daha az üçgen çizdiriyordu ama eş derinlikte piksellerin kareden kareye değişmesine yol açıyordu.
+- `Renderer::set_clustering(Never | Always)` deneme ve hata ayıklama içindir.
+
 ## Sınırlar
-README'deki listeye bak. GPU atomikleri çizim sırasını sabitlemez: tam çakışan opak yüzeyler titreyebilir.
+README'deki listeye bak. Örnekli yolda aynı geometrinin örnek sırası atomiktir: aynı geometrinin tam çakışan opak örnekleri titreyebilir. Kümeli yolda sıra sabittir.
 
 ## Gölge
 - Gölge haritası, ikinci bir kamera gibi aynı yoldan geçer: GPU'da ayıklama → dolaylı çizim → kayıtlı `RenderBundle`. Gruplama anahtarı yalnız (yüz, maske dokusu, geometri); renkler gölgeyi bölmez.

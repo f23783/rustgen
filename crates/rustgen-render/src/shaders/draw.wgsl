@@ -98,15 +98,24 @@ fn vertex(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) slot: u32) 
 @vertex
 fn vertex_uv(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) slot: u32,
              @location(3) uv: vec2f) -> Varyings {
+    return project_uv(p, n, slot, uv);
+}
+
+fn project_uv(p: vec3f, n: vec3f, slot: u32, uv: vec2f) -> Varyings {
     var v = expand(project(p, n, slot));
     v.uv = uv;
     return v;
 }
 
 @vertex
-fn vertex_ext(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) slot: u32,
+fn instanced_ext(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) slot: u32,
               @location(3) uv: vec2f, @location(4) tangent: vec4f,
               @location(5) color: vec4f, @location(6) uv1: vec2f) -> Varyings {
+    return vertex_ext(p, n, slot, uv, tangent, color, uv1);
+}
+
+fn vertex_ext(p: vec3f, n: vec3f, slot: u32, uv: vec2f, tangent: vec4f,
+              color: vec4f, uv1: vec2f) -> Varyings {
     let w = worlds[slot];
     let t = vec3f(dot(w.x.xyz, tangent.xyz), dot(w.y.xyz, tangent.xyz), dot(w.z.xyz, tangent.xyz));
     let v = project(p, n, slot);
@@ -346,4 +355,24 @@ fn standard_colored(input: Varyings, @builtin(front_facing) front: bool) -> @loc
 @fragment
 fn standard_mapped(input: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     return light_surface(input, front, mapped(input));
+}
+
+@vertex
+fn clustered(@builtin(vertex_index) id: u32) -> Plain {
+    let v = corner(id);
+    return project(v.position, v.normal, v.node);
+}
+
+@vertex
+fn clustered_uv(@builtin(vertex_index) id: u32) -> Varyings {
+    let v = corner(id);
+    return project_uv(v.position, v.normal, v.node, v.uv);
+}
+
+@vertex
+fn clustered_ext(@builtin(vertex_index) id: u32) -> Varyings {
+    let v = corner(id);
+    let e = extensions[v.index];
+    return vertex_ext(v.position, v.normal, v.node, v.uv,
+                      vec4f(e.t0, e.t1), vec4f(e.c0, e.c1), e.uv1);
 }
