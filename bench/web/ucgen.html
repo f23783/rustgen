@@ -5,7 +5,7 @@ const q = new URLSearchParams(location.search), n = +q.get('n'), mode = q.get('m
 try {
   // three.js ölçümüyle aynı çit: aygıtı yakalayıp onSubmittedWorkDone kullan.
   let dev; const rd = GPUAdapter.prototype.requestDevice; GPUAdapter.prototype.requestDevice = async function (...a) { dev = await rd.apply(this, a); dev.addEventListener('uncapturederror', e => { window.GPUERR ??= e.error.message; }); return dev; };
-  const m = await import('./pkg/ucgen_web.js'); await m.default();
+  const m = await import(engine === 'ucgen-eski' ? './pkg-eski/ucgen_web.js' : './pkg/ucgen_web.js'); await m.default();
   const t00 = performance.now(), c = document.createElement('canvas'); c.width = S.W; c.height = S.H;
   const { data, side } = S.objects(n);
   const app = await m.App.create(c, data, side, new Uint32Array(S.COLORS), new Float32Array(S.ROUGH), new Float32Array(S.METAL), mode === 'dynamic');

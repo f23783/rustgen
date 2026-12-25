@@ -1,6 +1,6 @@
 # ucgen
 
-three.js'in sahne modeli (Scene, Mesh, Material, Camera), Rust'ta ve GPU'nun yönettiği bir çiziciyle. Tarayıcıda WebGPU (wasm, gzip 106 KB), masaüstünde Vulkan/Metal/DX12.
+three.js'in sahne modeli (Scene, Mesh, Material, Camera), Rust'ta ve GPU'nun yönettiği bir çiziciyle. Tarayıcıda WebGPU (wasm, gzip 133 KB; glTF okuyucusuyla 517 KB), masaüstünde Vulkan/Metal/DX12.
 Kullanıcı ayrı mesh'ler ekler; birleştirme, görünürlük testi ve yükleme motorun işidir.
 
 ## Ölçüm (2026-12-25)
@@ -16,14 +16,29 @@ Kare süresi ms, düşük iyi. "En iyi elle ayar": BatchedMesh; WebGPU/WebGL ve 
 
 Görüntü three.js ile eş: ortalama fark ≤ 0,034/255, piksellerin en çok %0,002'si 2/255'i aşıyor (10, 50 ve 100 bin nesne).
 
+### Çok geometrili glTF sahnesi (v0.2)
+2000 farklı geometri, 8 dokulu malzeme (renk, pürüz-metal, normal haritası). Kare süresi ms:
+
+| Sahne | ucgen | three.js WebGPU mesh | three.js WebGL mesh | WebGPU BatchedMesh | WebGL BatchedMesh, sıralama kapalı |
+|---|---|---|---|---|---|
+| Yalnız kamera | 1,8 | 7,3 | 4,1 | 1,5 | **0,39** |
+| Hepsi dönüyor | 1,8–2,0 | 11,6 | 5,4 | 1,8 | **0,70** |
+| Ana iş parçacığı, dönüyor | **0,14–0,16** | 11,1 | 5,1 | 1,0 | 0,54 |
+
+**Burada en hızlı kare elle ayarlı WebGL'dedir.** Tarayıcıda WebGPU'nun tabanı yüksek: 50 nesnelik sahnede bile ucgen 1,5, three.js WebGPU 1,2, WebGL 0,14 ms. ucgen'in 2000 geometri için bu tabanın üstüne eklediği süre ~0,3 ms.
+glTF sahnelerinde görüntü farkı three.js WebGPU'ya göre ortalama ≤ 0,041/255, 2/255'i aşan piksel en çok %0,001.
+
 Okurken:
 - Dönen sahnelerde ucgen'in animasyon döngüsü de Rust'ta, three.js'inki JavaScript'te. Farkın bir kısmı buradan gelir; JS'ten sürülen ucgen henüz ölçülmedi.
 - Tek makine, tek tarayıcı, az sayıda koşu. Ekrana sunma süresi hariç tutuldu.
-- Her nesnesi farklı geometri olan sahne ölçülmedi: orada çizim sayısı artar, kazanç düşer.
 
 Tekrar: `bench/web/build.sh && cd bench/web && node run.mjs ucgen:dynamic:50000 webgl-nosort-batched:dynamic:50000`
 
+## glTF
+`ucgen_gltf::load_file("model.glb", &mut scene)`. GLB ve JSON, PNG/JPEG, beş PBR haritası, maske ve saydamlık, köşe rengi, nokta/yön ışığı, unlit, uv dönüşümü. Yok sayılan her özellik `Loaded::warnings`'e yazılır.
+Deneme modelleri: `python3 -I bench/models/uret.py 500 2000`; karşılaştırma: `node run.mjs ucgen:static:@ozellik webgpu:static:@ozellik --shot=/tmp/x` ve `bench/fark.py`.
+
 ## Yok (henüz)
-Doku, gölge, saydamlık, glTF, skinning, WebGL2 yedeği, JavaScript API'si. Düğüm ekleme/silme bütün sahneyi (geometri dahil) yeniden yükler.
+Gölge, ortam haritası (metal yüzeyler bu yüzden koyu), animasyon, iskelet, morph, Draco/meshopt/KTX2, spot ışık, WebGL2 yedeği, JavaScript API'si. Dokular CPU belleğinde de kalır.
 
 Tasarım: `docs/TASARIM.md`. Lean ispatları: `.lean-algo/`. Gölgelendirme three.js'ten uyarlandı (MIT, `crates/ucgen-render/src/shaders/three-LICENSE`).

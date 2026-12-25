@@ -1,0 +1,6 @@
+{"engine":"ucgen","mode":"static","model":"muze-2000","cpu":0.07,"cpu95":0.115,"frame":1.796,"fps":556.663,"samples":1394,"first":452.54,"draws":2000,"uploaded":0,"visible":853,"warnings":[]}
+{"engine":"webgpu","mode":"static","model":"muze-2000","cpu":6.805,"cpu95":8.58,"frame":7.329,"fps":136.446,"samples":342,"first":533.65,"meshes":2000}
+{"engine":"webgl","mode":"static","model":"muze-2000","cpu":3.74,"cpu95":4.935,"frame":4.058,"fps":246.41,"samples":617,"first":484.27,"meshes":2000}
+{"engine":"webgpu-batched","mode":"static","model":"muze-2000","cpu":0.435,"cpu95":0.715,"frame":1.462,"fps":684.024,"samples":1712,"first":467.475,"meshes":2000}
+{"engine":"webgl-batched","mode":"static","model":"muze-2000","cpu":0.155,"cpu95":0.21,"frame":0.389,"fps":2569.889,"samples":6428,"first":449.215,"meshes":2000}
+{"engine":"ucgen","mode":"static","model":"muze-2000","cpu":0.07,"cpu95":0.115,"frame":1.832,"fps":545.715,"samples":1367,"first":497.605,"draws":2000,"uploaded":0,"visible":853,"warnings":[]}

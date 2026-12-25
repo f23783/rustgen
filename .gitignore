@@ -6,3 +6,4 @@ bench/web/pkg/
 *.log
 
 bench/models/*.glb
+bench/web/pkg-eski/

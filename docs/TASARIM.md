@@ -12,5 +12,9 @@ Maliyet nesne sayısıyla büyür. ucgen'de:
 4. Malzeme değerleri tek tampondadır, bu yüzden farklı renk ayrı çizim gerektirmez. Çizim sayısı = (gölgelendirme, yüz, geometri) çeşidi.
 5. Kullanıcı elle InstancedMesh yazmaz; ayrı mesh'ler kendiliğinden birleşir.
 
-## Sınırlar (v0.1)
-Yok: doku, gölge, saydamlık, glTF, skinning, WebGL2 yedeği. GPU atomikleri çizim sırasını sabitlemez: tam çakışan yüzeyler titreyebilir.
+## Doku (v0.2)
+Aynı boyuttaki dokular bir `texture_2d_array` sayfasında toplanır; katman numarası malzeme tamponundadır. Farklı dokulu malzemeler böylece aynı grupta çizilir. Tarayıcıda bindless gerekmez.
+Opak çizimler `RenderBundle`'a bir kez kaydedilir; kare başına CPU maliyeti geometri çeşidinden bağımsızdır. Saydamlar CPU'da arkadan öne sıralanır.
+
+## Sınırlar
+README'deki listeye bak. GPU atomikleri çizim sırasını sabitlemez: tam çakışan opak yüzeyler titreyebilir.
