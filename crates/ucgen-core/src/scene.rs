@@ -1,4 +1,4 @@
-use crate::{Geometry, Material};
+use crate::{Geometry, Material, Texture, TextureId};
 use bytemuck::{Pod, Zeroable};
 use glam::{Affine3A, Quat, Vec3};
 use std::ops::Range;
@@ -138,6 +138,9 @@ pub struct Scene {
     pub lights: Vec<Light>,
     geometries: Vec<Geometry>,
     materials: Vec<Material>,
+    textures: Vec<Texture>,
+    geometry_version: u64,
+    texture_version: u64,
     structure_version: u64,
     material_version: u64,
     world_version: u64,
@@ -171,6 +174,7 @@ impl Scene {
     pub fn add_geometry(&mut self, g: Geometry) -> GeometryId {
         let id = GeometryId(self.geometries.len() as u32);
         self.geometries.push(g);
+        self.geometry_version += 1;
         self.structure_version += 1;
         id
     }
@@ -179,6 +183,16 @@ impl Scene {
         self.materials.push(m);
         self.material_version += 1;
         id
+    }
+    /// Yeni doku yalnız eklenir. Renk ve veri olarak iki türlü okunan görüntü iki kez eklenmelidir.
+    pub fn add_texture(&mut self, t: Texture) -> TextureId {
+        let id = TextureId(self.textures.len() as u32);
+        self.textures.push(t);
+        self.texture_version += 1;
+        id
+    }
+    pub fn textures(&self) -> &[Texture] {
+        &self.textures
     }
     pub fn geometries(&self) -> &[Geometry] {
         &self.geometries
@@ -493,6 +507,12 @@ impl Scene {
     /// Dünya matrisi değiştiren her `update`'te bir artar. Çizici bir adımdan fazla geride kaldıysa `dirty_ranges` yetmez.
     pub fn world_version(&self) -> u64 {
         self.world_version
+    }
+    pub fn geometry_version(&self) -> u64 {
+        self.geometry_version
+    }
+    pub fn texture_version(&self) -> u64 {
+        self.texture_version
     }
     pub fn material_version(&self) -> u64 {
         self.material_version

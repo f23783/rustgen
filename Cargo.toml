@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ucgen-core", "crates/ucgen-render", "crates/ucgen-web"]
+members = ["crates/ucgen-core", "crates/ucgen-render", "crates/ucgen-gltf", "crates/ucgen-web"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,7 @@ glam = { version = "0.34", features = ["bytemuck"] }
 bytemuck = { version = "1", features = ["derive"] }
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "vulkan", "metal", "dx12", "webgpu"] }
 ucgen-core = { path = "crates/ucgen-core" }
+ucgen-gltf = { path = "crates/ucgen-gltf" }
 ucgen-render = { path = "crates/ucgen-render" }
 
 [profile.release]

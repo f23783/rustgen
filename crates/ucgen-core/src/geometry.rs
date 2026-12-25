@@ -10,9 +10,31 @@ pub struct Vertex {
     pub uv: [f32; 2],
 }
 
+/// Az kullanılan köşe verisi ayrı tampondadır; düz geometriler bunun bedelini ödemez.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable, PartialEq)]
+pub struct VertexExt {
+    /// xyz teğet, w yön (±1). Sıfır: teğet yok, shader türevden hesaplar.
+    pub tangent: [f32; 4],
+    /// Doğrusal uzayda köşe rengi
+    pub color: [f32; 4],
+    pub uv1: [f32; 2],
+}
+impl Default for VertexExt {
+    fn default() -> Self {
+        Self {
+            tangent: [0.; 4],
+            color: [1.; 4],
+            uv1: [0.; 2],
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Geometry {
     pub vertices: Vec<Vertex>,
+    /// Boş ya da `vertices` ile aynı uzunlukta
+    pub ext: Vec<VertexExt>,
     pub indices: Vec<u32>,
     /// yerel uzayda kapsayan küre: xyz merkez, w yarıçap
     pub sphere: [f32; 4],
@@ -54,6 +76,7 @@ impl Geometry {
             .sqrt();
         Self {
             vertices,
+            ext: Vec::new(),
             indices,
             sphere: center.as_vec3().extend(radius as f32).to_array(),
         }

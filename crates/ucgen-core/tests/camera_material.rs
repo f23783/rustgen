@@ -75,3 +75,31 @@ fn material_defaults_srgb_versions_and_layouts() {
     assert_eq!(scene.materials()[id.0 as usize].shading, Shading::Basic);
     assert_eq!(scene.material_version(), v + 2);
 }
+
+#[test]
+fn texture_and_geometry_versions_are_independent() {
+    use ucgen_core::{Map, Texture, Transform};
+    let mut s = Scene::new();
+    let tex = s.add_texture(Texture::new(2, 1, vec![255u8; 8], true));
+    assert_eq!((s.texture_version(), s.structure_version()), (1, 0));
+    let g = s.add_geometry(Geometry::cuboid(1., 1., 1.));
+    let m = s.add_material(Material {
+        color_map: Some(Map::new(tex)),
+        ..Material::standard(Vec3::ONE)
+    });
+    let (geometry, texture) = (s.geometry_version(), s.texture_version());
+    s.add_mesh(None, Transform::default(), g, m);
+    // Düğüm eklemek geometri ve doku sürümünü değiştirmez: çizici onları yeniden yüklemez.
+    assert_eq!(
+        (s.geometry_version(), s.texture_version()),
+        (geometry, texture)
+    );
+    assert_eq!(s.materials()[0].maps()[0].unwrap().texture, tex);
+    assert_eq!(size_of::<ucgen_core::VertexExt>(), 40);
+}
+
+#[test]
+#[should_panic(expected = "rgba uzunluğu")]
+fn texture_rejects_wrong_length() {
+    ucgen_core::Texture::new(2, 2, vec![0u8; 15], false);
+}
