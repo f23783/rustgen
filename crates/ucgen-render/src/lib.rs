@@ -1,8 +1,12 @@
 //! GPU frustum culling and indexed indirect rendering for ucgen-core scenes.
 mod buffers;
+mod bundle;
 mod cache;
+mod fullscreen;
 mod layout;
 mod pipeline;
+mod textures;
+mod transparent;
 
 use buffers::{Buffers, Frame, Upload};
 use cache::SceneCache;
@@ -19,7 +23,10 @@ const DRAW_SIZE: u64 = size_of::<DrawIndexedIndirectArgs>() as u64;
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FrameStats {
+    /// Scene draws, excluding mip generation and display conversion.
     pub draw_calls: u32,
+    /// A new opaque/masked render bundle was recorded this frame.
+    pub bundle_recorded: bool,
     /// Scene data sent to the GPU, excluding the fixed frame uniform and GPU copies.
     pub uploaded_bytes: u64,
     pub nodes: u32,
@@ -28,7 +35,10 @@ pub struct FrameStats {
 pub struct Renderer {
     device: gpu::Device,
     queue: gpu::Queue,
-    encode_srgb: bool,
+    format: gpu::TextureFormat,
+    composite: Option<fullscreen::Composite>,
+    opaque: bundle::Opaque,
+    transparent: transparent::Transparent,
     pipelines: Pipelines,
     bindings: Bindings,
     buffers: Buffers,
@@ -74,13 +84,16 @@ fn dispatch_size(nodes: u32) -> (u32, u32) {
 impl Renderer {
     /// Non-sRGB targets receive shader-encoded sRGB values.
     pub fn new(device: gpu::Device, queue: gpu::Queue, format: gpu::TextureFormat) -> Self {
-        let pipelines = Pipelines::new(&device, &queue, format);
+        let pipelines = Pipelines::new(&device, &queue);
         let buffers = Buffers::new(&device);
         let bindings = pipelines.bind(&device, &buffers);
         Self {
             device,
             queue,
-            encode_srgb: !format.has_srgb_suffix(),
+            format,
+            composite: None,
+            opaque: Default::default(),
+            transparent: Default::default(),
             pipelines,
             bindings,
             buffers,
@@ -94,6 +107,7 @@ impl Renderer {
         if self.size == size {
             return;
         }
+        self.composite = None;
         self.depth = Some(
             self.device
                 .create_texture(&gpu::TextureDescriptor {
@@ -143,7 +157,7 @@ impl Renderer {
                 depth_slice: None,
                 resolve_target: None,
                 ops: gpu::Operations {
-                    load: gpu::LoadOp::Clear(clear_color(background, self.encode_srgb)),
+                    load: gpu::LoadOp::Clear(clear_color(background, self.encode_srgb())),
                     store: gpu::StoreOp::Store,
                 },
             })],
@@ -157,24 +171,42 @@ impl Renderer {
             }),
             ..Default::default()
         });
-        let layout = &self.cache.layout;
-        if layout.draws.is_empty() {
+        if let Some(bundle) = &self.opaque.bundle {
+            pass.execute_bundles([bundle]);
+        }
+        if self.transparent.runs.is_empty() {
             return;
         }
         let b = &self.buffers;
         pass.set_bind_group(0, &self.bindings.draw, &[]);
         pass.set_vertex_buffer(0, b.vertices.slice(..));
         pass.set_index_buffer(b.indices.slice(..), gpu::IndexFormat::Uint32);
-        let mut active = None;
-        for (g, &variant) in layout.variants.iter().enumerate() {
-            if active != Some(variant) {
-                pass.set_pipeline(&self.pipelines.draw[variant]);
-                active = Some(variant);
+        for run in &self.transparent.runs {
+            let v = run.class.variant;
+            pass.set_pipeline(
+                &self.pipelines.draw[&(v, run.back, gpu::TextureFormat::Rgba16Float)],
+            );
+            if let Some(id) = run.class.set {
+                pass.set_bind_group(1, &self.cache.textures.groups[id], &[]);
             }
-            let offset = u64::from(layout.bases[g]) * 4;
-            pass.set_vertex_buffer(1, b.visible.slice(offset..));
-            pass.draw_indexed_indirect(&b.indirect, g as u64 * DRAW_SIZE);
+            if v.ext {
+                pass.set_vertex_buffer(2, b.ext.as_ref().unwrap().slice(..));
+            }
+            pass.set_vertex_buffer(
+                1,
+                b.sorted.as_ref().unwrap().slice(u64::from(run.start) * 4..),
+            );
+            let d = self.cache.geometry_draws[run.geometry as usize];
+            pass.draw_indexed(
+                d.first_index..d.first_index + d.index_count,
+                d.base_vertex,
+                0..run.count,
+            );
         }
+    }
+
+    fn encode_srgb(&self) -> bool {
+        self.cache.layout.transparent.is_empty() && !self.format.has_srgb_suffix()
     }
 
     /// Call scene.update() before submitting each frame.
@@ -192,9 +224,40 @@ impl Renderer {
             bytes: 0,
             rebind: false,
         };
-        self.cache.sync(scene, &mut self.buffers, &mut upload);
+        let refresh = self
+            .cache
+            .sync(scene, &mut self.buffers, &self.pipelines.maps, &mut upload);
+        let blend = !self.cache.layout.transparent.is_empty();
+        let format = if blend {
+            self.composite
+                .get_or_insert_with(|| fullscreen::Composite::new(&self.device, size, self.format));
+            gpu::TextureFormat::Rgba16Float
+        } else {
+            self.format
+        };
+        self.transparent.prepare(
+            scene,
+            camera,
+            &self.cache.layout.transparent,
+            &self.cache.classes,
+            &mut self.buffers,
+            &mut upload,
+        );
         if upload.rebind {
             self.bindings = self.pipelines.bind(&self.device, &self.buffers);
+        }
+        let bundle_recorded = refresh
+            && self.opaque.update(
+                &self.device,
+                format,
+                &mut self.pipelines,
+                &self.cache,
+                &self.buffers,
+                &self.bindings.draw,
+            );
+        for run in &self.transparent.runs {
+            self.pipelines
+                .ensure(&self.device, run.class.variant, run.back, format);
         }
         let frame = Frame {
             view: camera.view().to_cols_array_2d(),
@@ -202,27 +265,34 @@ impl Renderer {
             planes: camera.frustum().0.map(|p| p.to_array()),
             nodes: scene.len() as u32,
             light_count: scene.lights.len() as u32,
-            encode_srgb: self.encode_srgb.into(),
-            padding: 0,
+            encode_srgb: self.encode_srgb().into(),
+            material_count: scene.materials().len() as u32,
         };
         self.queue
             .write_buffer(&self.buffers.frame, 0, bytemuck::bytes_of(&frame));
         let mut encoder = self.device.create_command_encoder(&Default::default());
         self.cull(&mut encoder, frame.nodes);
-        self.draw(&mut encoder, target, scene.background);
+        if blend {
+            let composite = self.composite.as_ref().unwrap();
+            self.draw(&mut encoder, &composite.view, scene.background);
+            composite.resolve(&mut encoder, target);
+        } else {
+            self.draw(&mut encoder, target, scene.background);
+        }
         self.queue.submit([encoder.finish()]);
         FrameStats {
-            draw_calls: self.cache.layout.draws.len() as u32,
+            draw_calls: (self.cache.layout.draws.len() + self.transparent.runs.len()) as u32,
+            bundle_recorded,
             uploaded_bytes: upload.bytes,
             nodes: frame.nodes,
         }
     }
 
-    /// Sum the instance counts written by the last culling pass.
+    /// Visible nodes, counting double-sided transparent instances once.
     pub async fn read_visible_count(&self) -> u32 {
         let bytes = self.cache.layout.draws.len() as u64 * DRAW_SIZE;
         if bytes == 0 {
-            return 0;
+            return self.transparent.count();
         }
         let state = Arc::new(Mutex::new((None, None::<Waker>)));
         let result = state.clone();
@@ -256,7 +326,7 @@ impl Renderer {
         std::future::poll_fn(|cx| {
             let mut state = state.lock().unwrap();
             if let Some(count) = state.0.take() {
-                Poll::Ready(count.unwrap())
+                Poll::Ready(count.unwrap() + self.transparent.count())
             } else {
                 state.1 = Some(cx.waker().clone());
                 Poll::Pending

@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable};
-use ucgen_core::{Light, Material, MeshRef, Vertex, World};
+use ucgen_core::{Light, MeshRef, Vertex, World};
 use wgpu::{
     Buffer, BufferDescriptor, BufferUsages as Usage, Device, Queue,
     util::DrawIndexedIndirectArgs as Draw,
@@ -14,27 +14,7 @@ pub struct Frame {
     pub nodes: u32,
     pub light_count: u32,
     pub encode_srgb: u32,
-    pub padding: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-pub struct Surface {
-    color: [f32; 3],
-    roughness: f32,
-    emissive: [f32; 3],
-    metalness: f32,
-}
-
-impl From<&Material> for Surface {
-    fn from(m: &Material) -> Self {
-        Self {
-            color: m.color.to_array(),
-            roughness: m.roughness,
-            emissive: m.emissive.to_array(),
-            metalness: m.metalness,
-        }
-    }
+    pub material_count: u32,
 }
 
 #[repr(C)]
@@ -96,6 +76,8 @@ pub struct Buffers {
     pub reset: Buffer,
     pub visible: Buffer,
     pub vertices: Buffer,
+    pub ext: Option<Buffer>,
+    pub sorted: Option<Buffer>,
     pub indices: Buffer,
 }
 
@@ -114,7 +96,7 @@ impl Buffers {
             frame: create("frame", size_of::<Frame>(), Usage::UNIFORM),
             worlds: create("worlds", size_of::<World>(), storage),
             meshes: create("meshes", size_of::<MeshRef>(), storage),
-            materials: create("materials", size_of::<Surface>(), storage),
+            materials: create("materials", 32, storage),
             lights: create("lights", size_of::<GpuLight>(), storage),
             geometries: create("geometries", 16, storage),
             node_batch: create("node_batch", 4, storage),
@@ -126,6 +108,8 @@ impl Buffers {
             ),
             reset: create("reset", size_of::<Draw>(), Usage::COPY_SRC),
             visible: create("visible", 4, storage | Usage::VERTEX),
+            ext: None,
+            sorted: None,
             vertices: create("vertices", size_of::<Vertex>(), Usage::VERTEX),
             indices: create("indices", 4, Usage::INDEX),
         }
@@ -178,4 +162,17 @@ impl Upload<'_> {
             self.bytes += bytes.len() as u64;
         }
     }
+}
+
+pub fn vertex_buffer<'a>(device: &Device, slot: &'a mut Option<Buffer>, bytes: u64) -> &'a Buffer {
+    let b = slot.get_or_insert_with(|| {
+        device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: bytes.max(4),
+            usage: Usage::VERTEX | Usage::COPY_DST,
+            mapped_at_creation: false,
+        })
+    });
+    grow(device, b, bytes);
+    b
 }

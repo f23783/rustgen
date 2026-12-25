@@ -1,19 +1,28 @@
 use crate::{
-    buffers::{Buffers, GpuLight, Surface, Upload, grow},
-    layout::{Layout, variant},
+    buffers::{Buffers, GpuLight, Upload, grow, vertex_buffer},
+    layout::{BLEND, Class, Layout, Variant},
+    textures::Textures,
 };
-use ucgen_core::{Light, Scene, Vertex, World};
+use std::collections::HashMap;
+use ucgen_core::{Alpha, Light, Scene, Vertex, VertexExt, World};
 use wgpu::util::DrawIndexedIndirectArgs as Draw;
 
 #[derive(Default)]
 pub struct SceneCache {
     pub layout: Layout,
-    structure: Option<(usize, u64)>,
+    identity: Option<(usize, usize)>,
+    structure_version: u64,
+    geometry_version: u64,
+    texture_version: u64,
+    ext_ready: bool,
     world_version: u64,
     material_version: u64,
-    variants: Vec<usize>,
-    materials: Vec<Surface>,
-    geometry_draws: Vec<Draw>,
+    pub classes: Vec<Class>,
+    pub by_key: Vec<Class>,
+    keys: Vec<usize>,
+    packed: Vec<[f32; 4]>,
+    pub textures: Textures,
+    pub geometry_draws: Vec<Draw>,
     spheres: Vec<[f32; 4]>,
     lights: Vec<Light>,
     packed_lights: Vec<GpuLight>,
@@ -47,18 +56,143 @@ impl SceneCache {
         upload.replace(&mut b.geometries, &self.spheres);
     }
 
-    pub fn sync(&mut self, scene: &Scene, b: &mut Buffers, upload: &mut Upload<'_>) {
-        // Versions are local to a scene.
-        let structure = (scene.worlds().as_ptr() as usize, scene.structure_version());
-        let changed = self.structure != Some(structure);
+    fn extensions(&mut self, scene: &Scene, b: &mut Buffers, upload: &mut Upload<'_>) {
+        let stride = size_of::<VertexExt>() as u64;
+        let count = scene
+            .geometries()
+            .iter()
+            .map(|g| g.vertices.len() as u64)
+            .sum::<u64>();
+        let buffer = vertex_buffer(upload.device, &mut b.ext, count * stride);
+        let mut defaults = Vec::new();
+        for (g, draw) in scene.geometries().iter().zip(&self.geometry_draws) {
+            let data = if g.ext.is_empty() {
+                defaults.resize(g.vertices.len(), VertexExt::default());
+                &defaults
+            } else {
+                &g.ext
+            };
+            upload.write(buffer, draw.base_vertex as u64 * stride, data);
+        }
+        self.ext_ready = true;
+    }
+
+    fn materials(
+        &mut self,
+        scene: &Scene,
+        b: &mut Buffers,
+        layout: &wgpu::BindGroupLayout,
+        upload: &mut Upload<'_>,
+    ) -> (bool, bool) {
+        // The first two vec4s per material stay compact for plain scenes.
+        // Optional parameter and map tables follow, indexed by the same material id.
+        let materials = scene.materials();
+        let n = materials.len();
+        let mut ids = HashMap::new();
+        let mut regroup = false;
+        let mut membership = false;
+        self.keys.clear();
+        self.packed.clear();
+        let mut params = false;
+        let mut mapped = false;
+        for (id, m) in materials.iter().enumerate() {
+            let variant = Variant::new(m);
+            let set = self.textures.set(upload.device, layout, m.maps());
+            let class = Class { variant, set };
+            params |= variant.mask || variant.blend || set.is_some();
+            mapped |= set.is_some();
+            let next = ids.len();
+            let key = *ids.entry(class).or_insert(next);
+            self.keys
+                .push(if variant.blend { key | BLEND } else { key });
+            if id < self.classes.len() {
+                regroup |= self.classes[id] != class;
+                membership |= self.classes[id].variant.blend != variant.blend;
+                self.classes[id] = class;
+            } else {
+                self.classes.push(class);
+            }
+            self.packed.push(m.color.extend(m.roughness).to_array());
+            self.packed.push(m.emissive.extend(m.metalness).to_array());
+        }
+        self.classes.truncate(n);
+        self.by_key.resize_with(ids.len(), || self.classes[0]);
+        for (class, key) in ids {
+            self.by_key[key] = class;
+        }
+        if params {
+            for m in materials {
+                let cutoff = if let Alpha::Mask(t) = m.alpha { t } else { 0. };
+                self.packed.push([
+                    m.normal_scale[0],
+                    m.normal_scale[1],
+                    m.occlusion_strength,
+                    m.opacity,
+                ]);
+                self.packed.push([cutoff, 0., 0., 0.]);
+            }
+        }
+        if mapped {
+            for m in materials {
+                for map in m.maps() {
+                    if let Some(map) = map {
+                        let [[a, b, c], [d, e, f]] = map.transform;
+                        self.packed.push([a, b, c, self.textures.layer(map)]);
+                        self.packed.push([d, e, f, map.uv_set as f32]);
+                    } else {
+                        self.packed.extend([[0.; 4]; 2]);
+                    }
+                }
+            }
+        }
+        upload.replace(&mut b.materials, &self.packed);
+        (regroup, membership)
+    }
+
+    pub fn sync(
+        &mut self,
+        scene: &Scene,
+        b: &mut Buffers,
+        layout: &wgpu::BindGroupLayout,
+        upload: &mut Upload<'_>,
+    ) -> bool {
+        // Geometry storage is independent of node storage (which can reallocate on add).
+        let identity = (
+            scene as *const Scene as usize,
+            scene.geometries().as_ptr() as usize,
+        );
+        let fresh = self.identity.is_none_or(|(scene_ptr, geo_ptr)| {
+            (scene_ptr != identity.0 && geo_ptr != identity.1)
+                || (geo_ptr != identity.1 && self.geometry_version == scene.geometry_version())
+                || scene.geometry_version() < self.geometry_version
+                || scene.texture_version() < self.texture_version
+                || scene.structure_version() < self.structure_version
+                || scene.material_version() < self.material_version
+        });
+        self.identity = Some(identity);
+        let changed = fresh || self.structure_version != scene.structure_version();
         let mut regroup = changed;
-        if changed {
+        let mut membership = changed;
+        let mut record = false;
+        if fresh {
+            self.textures = Textures::default();
+        }
+        if fresh || self.geometry_version != scene.geometry_version() {
+            let old = (b.vertices.size(), b.indices.size());
             self.geometry(scene, b, upload);
+            record |= old != (b.vertices.size(), b.indices.size());
+            self.geometry_version = scene.geometry_version();
+            self.ext_ready = false;
+        }
+        if fresh || self.texture_version != scene.texture_version() {
+            record |= self.textures.append(scene.textures(), layout, upload);
+            self.texture_version = scene.texture_version();
+        }
+        if changed {
             upload.replace(&mut b.worlds, scene.worlds());
             upload.replace(&mut b.meshes, scene.mesh_refs());
-            self.structure = Some(structure);
+            self.structure_version = scene.structure_version();
         } else if scene.world_version() > self.world_version + 1 {
-            // More than one update since the last draw: the ranges cover only the newest.
             upload.write(&b.worlds, 0, scene.worlds());
         } else if scene.world_version() != self.world_version {
             for r in scene.dirty_ranges() {
@@ -70,23 +204,25 @@ impl SceneCache {
             }
         }
         self.world_version = scene.world_version();
-
-        if changed || self.material_version != scene.material_version() {
-            self.materials.clear();
-            let old_len = self.variants.len();
-            self.variants.resize(scene.materials().len(), 0);
-            for (i, m) in scene.materials().iter().enumerate() {
-                let key = variant(m.shading, m.side);
-                regroup |= i < old_len && self.variants[i] != key;
-                self.variants[i] = key;
-                self.materials.push(Surface::from(m));
-            }
-            upload.replace(&mut b.materials, &self.materials);
+        if fresh || self.material_version != scene.material_version() {
+            let (classes_changed, blend_changed) = self.materials(scene, b, layout, upload);
+            regroup |= classes_changed;
+            membership |= blend_changed;
             self.material_version = scene.material_version();
         }
         if regroup {
-            self.layout
-                .rebuild(scene.mesh_refs(), &self.variants, &self.geometry_draws);
+            if !self.ext_ready && self.classes.iter().any(|c| c.variant.ext) {
+                let old = b.ext.as_ref().map(wgpu::Buffer::size);
+                self.extensions(scene, b, upload);
+                record |= old != b.ext.as_ref().map(wgpu::Buffer::size);
+            }
+            if membership {
+                self.layout
+                    .rebuild(scene.mesh_refs(), &self.keys, &self.geometry_draws);
+            } else {
+                self.layout
+                    .group(scene.mesh_refs(), &self.keys, &self.geometry_draws, false);
+            }
             upload.replace(&mut b.node_batch, &self.layout.node_batch);
             upload.replace(&mut b.batch_base, &self.layout.bases);
             upload.replace(&mut b.reset, &self.layout.draws);
@@ -97,7 +233,6 @@ impl SceneCache {
             );
             upload.rebind |= grow(upload.device, &mut b.visible, scene.len() as u64 * 4);
         }
-
         if scene.lights != self.lights {
             self.lights.clone_from(&scene.lights);
             self.packed_lights.clear();
@@ -105,5 +240,6 @@ impl SceneCache {
                 .extend(scene.lights.iter().map(GpuLight::from));
             upload.replace(&mut b.lights, &self.packed_lights);
         }
+        record || regroup || upload.rebind
     }
 }

@@ -92,13 +92,14 @@ def ozellik(path):
     g.j['extensions'] = dict(KHR_lights_punctual=dict(lights=[dict(type='point', color=[1, .8, .6], intensity=30.)])); g.node(translation=[0, 0, 3.5], extensions=dict(KHR_lights_punctual=dict(light=0)))
     g.save(path)
 
-def muze(path, K):
+def muze(path, K, fmt='JPEG'):
     g = Glb(); r = np.random.default_rng(42); mats = []
     for m in range(8):
-        c = r.integers(60, 250, (2, 3)); mats.append(g.mat(pbrMetallicRoughness=dict(baseColorTexture=dict(index=g.tex(tiles(512, m, c[0], c[1]), fmt='JPEG')), metallicRoughnessTexture=dict(index=g.tex(orm(512, 20 + m))), metallicFactor=.6, roughnessFactor=1.), normalTexture=dict(index=g.tex(normalmap(noise(512, 40 + m), 3)))))
+        c = r.integers(60, 250, (2, 3)); mats.append(g.mat(pbrMetallicRoughness=dict(baseColorTexture=dict(index=g.tex(tiles(512, m, c[0], c[1]), fmt=fmt)), metallicRoughnessTexture=dict(index=g.tex(orm(512, 20 + m))), metallicFactor=.6, roughnessFactor=1.), normalTexture=dict(index=g.tex(normalmap(noise(512, 40 + m), 3)))))
     side = K ** (1 / 3) * 3.
     for k in range(K): g.node(mesh=g.mesh(ball(r.uniform(.6, 1.1), .5, k, *[(12, 8), (16, 12), (24, 16)][k % 3]), mats[k % 8]), translation=((r.random(3) - .5) * side).tolist())
     g.save(path)
 
-here = Path(__file__).parent; ozellik(here / 'ozellik.glb')
-for k in map(int, sys.argv[1:] or ['2000']): muze(here / f'muze-{k}.glb', k)
+if __name__ == '__main__':
+  here = Path(__file__).parent; ozellik(here / 'ozellik.glb')
+  for k in map(int, sys.argv[1:] or ['2000']): muze(here / f'muze-{k}.glb', k)

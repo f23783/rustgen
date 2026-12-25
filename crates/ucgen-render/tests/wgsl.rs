@@ -25,3 +25,8 @@ fn draw() {
         include_str!("../src/shaders/draw.wgsl")
     ));
 }
+
+#[test]
+fn fullscreen() {
+    validate(include_str!("../src/shaders/fullscreen.wgsl"));
+}

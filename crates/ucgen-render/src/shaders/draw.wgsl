@@ -17,20 +17,52 @@ struct Light {
     pad2: f32,
 }
 
-@group(0) @binding(3) var<storage, read> materials: array<Material>;
+@group(0) @binding(3) var<storage, read> materials: array<vec4f>;
 @group(0) @binding(4) var<storage, read> lights: array<Light>;
 @group(0) @binding(5) var dfg_lut: texture_2d<f32>;
 @group(0) @binding(6) var dfg_sampler: sampler;
 
-struct Varyings {
+override colors: bool = false;
+override flat_shading: bool = false;
+override mask: bool = false;
+override blend: bool = false;
+override has_color: bool = false;
+override has_mr: bool = false;
+override has_normal: bool = false;
+override has_ao: bool = false;
+override has_emission: bool = false;
+
+@group(1) @binding(0) var color_map: texture_2d_array<f32>;
+@group(1) @binding(1) var color_s: sampler;
+@group(1) @binding(2) var mr_map: texture_2d_array<f32>;
+@group(1) @binding(3) var mr_s: sampler;
+@group(1) @binding(4) var normal_map: texture_2d_array<f32>;
+@group(1) @binding(5) var normal_s: sampler;
+@group(1) @binding(6) var ao_map: texture_2d_array<f32>;
+@group(1) @binding(7) var ao_s: sampler;
+@group(1) @binding(8) var emission_map: texture_2d_array<f32>;
+@group(1) @binding(9) var emission_s: sampler;
+
+struct Plain {
     @builtin(position) clip: vec4f,
     @location(0) position: vec3f,
     @location(1) normal: vec3f,
     @location(2) @interpolate(flat) material: u32,
 }
 
-@vertex
-fn vertex(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) slot: u32) -> Varyings {
+struct Varyings {
+    @builtin(position) clip: vec4f,
+    @location(0) position: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) @interpolate(flat) material: u32,
+    @location(3) uv: vec2f,
+    @location(4) tangent: vec4f,
+    @location(5) color: vec4f,
+    @location(6) uv1: vec2f,
+    @location(7) bitangent: vec3f,
+}
+
+fn project(p: vec3f, n: vec3f, slot: u32) -> Plain {
     let w = worlds[slot];
     // Match the multiplication order in three.js mediumpModelViewMatrix.
     let model = transpose(mat4x4f(w.x, w.y, w.z, vec4f(0.0, 0.0, 0.0, 1.0)));
@@ -41,25 +73,130 @@ fn vertex(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) slot: u32) 
     let y = cross(w.z.xyz, w.x.xyz);
     let z = cross(w.x.xyz, w.y.xyz);
     let normal = vec3f(dot(x, n), dot(y, n), dot(z, n)) * sign(dot(x, w.x.xyz));
-    return Varyings(frame.projection * position, position.xyz,
-                    normalize((frame.view * vec4f(normal, 0.0)).xyz), meshes[slot].material);
+    return Plain(frame.projection * position, position.xyz,
+                 normalize((frame.view * vec4f(normal, 0.0)).xyz), meshes[slot].material);
 }
 
-fn output_color(linear: vec3f) -> vec4f {
+fn expand(v: Plain) -> Varyings {
+    return Varyings(v.clip, v.position, v.normal, v.material,
+                    vec2f(0), vec4f(0), vec4f(1), vec2f(0), vec3f(0));
+}
+
+@vertex
+fn vertex(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) slot: u32) -> Plain {
+    return project(p, n, slot);
+}
+
+@vertex
+fn vertex_uv(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) slot: u32,
+             @location(3) uv: vec2f) -> Varyings {
+    var v = expand(project(p, n, slot));
+    v.uv = uv;
+    return v;
+}
+
+@vertex
+fn vertex_ext(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) slot: u32,
+              @location(3) uv: vec2f, @location(4) tangent: vec4f,
+              @location(5) color: vec4f, @location(6) uv1: vec2f) -> Varyings {
+    let w = worlds[slot];
+    let t = vec3f(dot(w.x.xyz, tangent.xyz), dot(w.y.xyz, tangent.xyz), dot(w.z.xyz, tangent.xyz));
+    let v = project(p, n, slot);
+    // three.js Bitangent.js (r188) builds this per vertex and interpolates it.
+    let view_t = (frame.view * vec4f(t, 0)).xyz;
+    let bitangent = cross(v.normal, view_t * inverseSqrt(max(dot(view_t, view_t), 1e-30))) * tangent.w;
+    return Varyings(v.clip, v.position, v.normal, v.material, uv,
+                    vec4f(view_t, tangent.w), color, uv1, bitangent);
+}
+
+struct Surface {
+    m: Material,
+    alpha: f32,
+    ao: f32,
+    normal: vec3f,
+}
+
+fn params(id: u32) -> u32 {
+    return 2u * (frame.material_count + id);
+}
+
+fn surface(input: Varyings) -> Surface {
+    let id = input.material;
+    let c = materials[2u*id];
+    let e = materials[2u*id+1u];
+    var s = Surface(Material(c.rgb, c.w, e.rgb, e.w), 1, 1, vec3f(0, 0, 1));
+    if colors {
+        s.m.color *= input.color.rgb;
+        s.alpha *= input.color.a;
+    }
+    if blend { s.alpha *= materials[params(id)].w; }
+    return s;
+}
+
+fn sample_map(tex: texture_2d_array<f32>, smp: sampler, input: Varyings, index: u32) -> vec4f {
+    let i = 4u * frame.material_count + 10u * input.material + 2u * index;
+    let u = materials[i];
+    let v = materials[i+1u];
+    let uv = vec3f(select(input.uv, input.uv1, v.w == 1.0), 1);
+    return textureSample(tex, smp, vec2f(dot(u.xyz, uv), dot(v.xyz, uv)), i32(u.w));
+}
+
+fn mapped(input: Varyings) -> Surface {
+    var s = surface(input);
+    if has_color {
+        let c = sample_map(color_map, color_s, input, 0u);
+        s.m.color *= c.rgb;
+        s.alpha *= c.a;
+    }
+    if has_mr {
+        let mr = sample_map(mr_map, mr_s, input, 1u);
+        s.m.roughness *= mr.g;
+        s.m.metalness *= mr.b;
+    }
+    if has_normal {
+        let n = sample_map(normal_map, normal_s, input, 2u).xyz * 2.0 - 1.0;
+        s.normal = vec3f(n.xy * materials[params(input.material)].xy, n.z);
+    }
+    if has_ao {
+        let ao = sample_map(ao_map, ao_s, input, 3u).r;
+        s.ao = (ao-1.0)*materials[params(input.material)].z + 1.0;
+    }
+    if has_emission { s.m.emissive *= sample_map(emission_map, emission_s, input, 4u).rgb; }
+    return s;
+}
+
+fn output_color(linear: vec3f, alpha: f32, id: u32) -> vec4f {
+    if mask {
+        let cutoff = materials[params(id)+1u].x;
+        if cutoff > 0.0 && alpha <= cutoff { discard; }
+    }
+    let a = select(1.0, alpha, blend);
     // WebGPURenderer uses a HalfFloatType framebuffer before its sRGB pass.
     let c = max(linear, vec3f(0.0));
     let rgb = vec3f(unpack2x16float(pack2x16float(c.rg)), unpack2x16float(pack2x16float(c.bb)).x);
     if frame.encode_srgb != 0u {
         let high = 1.055 * pow(rgb, vec3f(0.41666)) - 0.055;
-        return vec4f(select(high, 12.92 * rgb, rgb <= vec3f(0.0031308)), 1.0);
+        return vec4f(select(high, 12.92 * rgb, rgb <= vec3f(0.0031308)), a);
     }
-    return vec4f(rgb, 1.0);
+    return vec4f(rgb, a);
 }
 
 @fragment
-fn basic(input: Varyings) -> @location(0) vec4f {
-    let m = materials[input.material];
-    return output_color(m.color + m.emissive);
+fn basic(input: Plain) -> @location(0) vec4f {
+    let s = surface(expand(input));
+    return output_color(s.m.color + s.m.emissive, s.alpha, input.material);
+}
+
+@fragment
+fn basic_colored(input: Varyings) -> @location(0) vec4f {
+    let s = surface(input);
+    return output_color(s.m.color + s.m.emissive, s.alpha, input.material);
+}
+
+@fragment
+fn basic_mapped(input: Varyings) -> @location(0) vec4f {
+    let s = mapped(input);
+    return output_color(s.m.color*s.ao + s.m.emissive, s.alpha, input.material);
 }
 
 const INV_PI = 0.3183098861837907;
@@ -82,15 +219,47 @@ fn attenuation(d: f32, cutoff: f32, decay: f32) -> f32 {
     return falloff;
 }
 
-@fragment
-fn standard(input: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-    let m = materials[input.material];
-    let geometry_normal = normalize(input.normal);
+// TangentUtils uses the geometry UV and TSL dFdy is -dpdy in WGSL.
+fn perturb(input: Varyings, n: vec3f, normal: vec3f, face: f32) -> vec3f {
+    let q0 = dpdx(input.position);
+    let q1 = -dpdy(input.position);
+    let st0 = dpdx(input.uv);
+    let st1 = -dpdy(input.uv);
+    let p1 = cross(q1, n);
+    let p0 = cross(n, q0);
+    var t = p1 * st0.x + p0 * st1.x;
+    var b = p1 * st0.y + p0 * st1.y;
+    let det = max(dot(t, t), dot(b, b));
+    let scale = select(inverseSqrt(det), 0.0, det == 0.0);
+    t *= scale;
+    b *= scale;
+    if any(input.tangent.xyz != vec3f(0)) {
+        t = normalize(input.tangent.xyz);
+        b = normalize(input.bitangent);
+    }
+    return normalize((t*normal.x + b*normal.y)*face + n*normal.z);
+}
+
+fn multi_bounce(visibility: f32, albedo: vec3f) -> vec3f {
+    let a = albedo*2.0404 - 0.3324;
+    let b = albedo*(-4.7951) + 0.6417;
+    let c = albedo*2.7552 + 0.6903;
+    return max(((visibility*a+b)*visibility+c)*visibility, vec3f(visibility));
+}
+
+fn light_surface(input: Varyings, front: bool, s: Surface) -> vec4f {
+    let m = s.m;
+    var geometry_normal = normalize(input.normal);
+    if flat_shading {
+        geometry_normal = normalize(cross(dpdx(input.position), -dpdy(input.position)));
+    }
     let delta = max(abs(dpdx(geometry_normal)), abs(dpdy(geometry_normal)));
     let roughness = min(1.0, max(m.roughness, 0.045) + max(delta.x, max(delta.y, delta.z)));
     let alpha = roughness * roughness;
     let a2 = alpha * alpha;
-    let n = select(-geometry_normal, geometry_normal, front);
+    let face = select(-1.0, 1.0, front);
+    var n = select(geometry_normal*face, geometry_normal, flat_shading);
+    if has_normal { n = perturb(input, n, s.normal, face); }
     let v = normalize(-input.position);
     let nv = saturate(dot(n, v));
     let dielectric = vec3f(0.04);
@@ -133,7 +302,29 @@ fn standard(input: Varyings, @builtin(front_facing) front: bool) -> @location(0)
     // AmbientLightNode supplies both irradiance and radiance (irradiance / pi).
     let dielectric_total = scattering(dielectric, dfg);
     let total = mix(dielectric_total, scattering(m.color, dfg), m.metalness);
-    let total_diffuse = direct_diffuse + ambient * diffuse * (1.0 - dielectric_total);
-    let total_specular = direct_specular + ambient / 3.141592653589793 * total;
-    return output_color(total_diffuse + total_specular + m.emissive);
+    var indirect_diffuse = ambient * diffuse * (1.0 - dielectric_total);
+    var indirect_specular = ambient / 3.141592653589793 * total;
+    if has_ao {
+        let so = saturate(s.ao + pow(nv+s.ao, exp2(-16.0*roughness-1.0)) - 1.0);
+        indirect_diffuse *= multi_bounce(s.ao, m.color*(1.0-m.metalness));
+        indirect_specular *= multi_bounce(so, f0);
+    }
+    let color = (direct_diffuse + indirect_diffuse) + (direct_specular + indirect_specular);
+    return output_color(color + m.emissive, s.alpha, input.material);
+}
+
+@fragment
+fn standard(input: Plain, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    let v = expand(input);
+    return light_surface(v, front, surface(v));
+}
+
+@fragment
+fn standard_colored(input: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    return light_surface(input, front, surface(input));
+}
+
+@fragment
+fn standard_mapped(input: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    return light_surface(input, front, mapped(input));
 }

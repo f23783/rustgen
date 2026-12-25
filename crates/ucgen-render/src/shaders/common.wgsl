@@ -5,7 +5,7 @@ struct Frame {
     nodes: u32,
     light_count: u32,
     encode_srgb: u32,
-    padding: u32,
+    material_count: u32,
 }
 
 struct World {

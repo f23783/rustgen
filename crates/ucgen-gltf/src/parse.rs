@@ -236,6 +236,11 @@ pub(super) fn read(bytes: &[u8], resolve: &mut Resolver<'_>) -> Result<Document,
         .flatten()
         .map(ExtraTransforms::read)
         .collect::<Result<_, _>>()?;
+    // Animasyonlar yok sayılır; KHR_animation_pointer gibi yeni biçimleri dosyayı geçersiz kılmasın.
+    let animated = raw
+        .as_object_mut()
+        .and_then(|o| o.remove("animations"))
+        .is_some_and(|a| a.as_array().is_some_and(|a| !a.is_empty()));
     let mut root: json::Root = json::deserialize::from_value(raw).map_err(invalid)?;
     if let Some(lights) = root
         .extensions
@@ -257,7 +262,7 @@ pub(super) fn read(bytes: &[u8], resolve: &mut Resolver<'_>) -> Result<Document,
         .filter(|s| !supported(s))
         .map(|s| format!("Desteklenmeyen eklenti: {s}"))
         .collect();
-    if !root.animations.is_empty() {
+    if animated {
         warnings.push("Animasyonlar (animation) atlandı".into());
     }
     if !root.skins.is_empty() {

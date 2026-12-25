@@ -4,12 +4,17 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["gltf"]
+gltf = ["dep:ucgen-gltf"]
+
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
 ucgen-core.workspace = true
 ucgen-render.workspace = true
+ucgen-gltf = { workspace = true, optional = true }
 glam.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

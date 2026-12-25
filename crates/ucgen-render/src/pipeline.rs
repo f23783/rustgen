@@ -1,10 +1,13 @@
-use crate::{buffers::Buffers, layout::VARIANTS};
-use ucgen_core::Vertex;
+use crate::{buffers::Buffers, layout::Variant, textures};
+use std::collections::HashMap;
+use ucgen_core::{Vertex, VertexExt};
 use wgpu::{self as gpu, ShaderStages as Stage, util::DeviceExt};
 
 pub struct Pipelines {
     pub cull: gpu::ComputePipeline,
-    pub draw: [gpu::RenderPipeline; VARIANTS],
+    pub draw: HashMap<(Variant, bool, gpu::TextureFormat), gpu::RenderPipeline>,
+    pub maps: gpu::BindGroupLayout,
+    shader: gpu::ShaderModule,
     draw_layout: gpu::BindGroupLayout,
     dfg: gpu::TextureView,
     sampler: gpu::Sampler,
@@ -59,7 +62,7 @@ fn draw_layout(device: &gpu::Device) -> gpu::BindGroupLayout {
 }
 
 impl Pipelines {
-    pub fn new(device: &gpu::Device, queue: &gpu::Queue, format: gpu::TextureFormat) -> Self {
+    pub fn new(device: &gpu::Device, queue: &gpu::Queue) -> Self {
         let cull_shader = device.create_shader_module(gpu::ShaderModuleDescriptor {
             label: Some("cull"),
             source: gpu::ShaderSource::Wgsl(
@@ -89,56 +92,6 @@ impl Pipelines {
             ),
         });
         let draw_layout = draw_layout(device);
-        let layout = device.create_pipeline_layout(&gpu::PipelineLayoutDescriptor {
-            label: Some("draw"),
-            bind_group_layouts: &[Some(&draw_layout)],
-            immediate_size: 0,
-        });
-        let draw = std::array::from_fn(|variant| {
-            let fragment = if variant < 2 { "basic" } else { "standard" };
-            device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
-                label: Some(fragment),
-                layout: Some(&layout),
-                vertex: gpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vertex"),
-                    compilation_options: Default::default(),
-                    buffers: &[
-                        Some(gpu::VertexBufferLayout {
-                            array_stride: size_of::<Vertex>() as u64,
-                            step_mode: gpu::VertexStepMode::Vertex,
-                            attributes: &gpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
-                        }),
-                        Some(gpu::VertexBufferLayout {
-                            array_stride: 4,
-                            step_mode: gpu::VertexStepMode::Instance,
-                            attributes: &gpu::vertex_attr_array![2 => Uint32],
-                        }),
-                    ],
-                },
-                primitive: gpu::PrimitiveState {
-                    front_face: gpu::FrontFace::Ccw,
-                    cull_mode: (variant % 2 == 0).then_some(gpu::Face::Back),
-                    ..Default::default()
-                },
-                depth_stencil: Some(gpu::DepthStencilState {
-                    format: gpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(gpu::CompareFunction::Less),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                fragment: Some(gpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(fragment),
-                    compilation_options: Default::default(),
-                    targets: &[Some(format.into())],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        });
         // Exact RG16F texels from three.js r188 nodes/functions/BSDF/DFGLUT.js.
         let dfg = device
             .create_texture_with_data(
@@ -169,11 +122,126 @@ impl Pipelines {
         });
         Self {
             cull,
-            draw,
+            draw: HashMap::new(),
+            maps: textures::layout(device),
+            shader,
             draw_layout,
             dfg,
             sampler,
         }
+    }
+
+    pub fn ensure(
+        &mut self,
+        device: &gpu::Device,
+        v: Variant,
+        back: bool,
+        format: gpu::TextureFormat,
+    ) {
+        let key = (v, back, format);
+        if self.draw.contains_key(&key) {
+            return;
+        }
+        let mapped = v.maps.contains(&true);
+        let layouts = [Some(&self.draw_layout), Some(&self.maps)];
+        let layout = device.create_pipeline_layout(&gpu::PipelineLayoutDescriptor {
+            label: Some("draw"),
+            bind_group_layouts: &layouts[..1 + usize::from(mapped)],
+            immediate_size: 0,
+        });
+        let fragment = match (v.standard, mapped, v.ext) {
+            (false, false, false) => "basic",
+            (false, false, true) => "basic_colored",
+            (false, true, _) => "basic_mapped",
+            (true, false, false) => "standard",
+            (true, false, true) => "standard_colored",
+            (true, true, _) => "standard_mapped",
+        };
+        let vertex = if v.ext {
+            "vertex_ext"
+        } else if mapped {
+            "vertex_uv"
+        } else {
+            "vertex"
+        };
+        let attributes = gpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 3=>Float32x2];
+        let buffers = [
+            Some(gpu::VertexBufferLayout {
+                array_stride: size_of::<Vertex>() as u64,
+                step_mode: gpu::VertexStepMode::Vertex,
+                attributes: &attributes[..2 + usize::from(mapped || v.ext)],
+            }),
+            Some(gpu::VertexBufferLayout {
+                array_stride: 4,
+                step_mode: gpu::VertexStepMode::Instance,
+                attributes: &gpu::vertex_attr_array![2 => Uint32],
+            }),
+            Some(gpu::VertexBufferLayout {
+                array_stride: size_of::<VertexExt>() as u64,
+                step_mode: gpu::VertexStepMode::Vertex,
+                attributes: &gpu::vertex_attr_array![4=>Float32x4,5=>Float32x4,6=>Float32x2],
+            }),
+        ];
+        let flags = [
+            ("colors", v.colors),
+            ("flat_shading", v.flat),
+            ("mask", v.mask),
+            ("blend", v.blend),
+            ("has_color", v.maps[0]),
+            ("has_mr", v.maps[1]),
+            ("has_normal", v.maps[2]),
+            ("has_ao", v.maps[3]),
+            ("has_emission", v.maps[4]),
+        ];
+        let constants = flags.map(|(name, value)| (name, f64::from(value)));
+        let pipeline = device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
+            label: Some(fragment),
+            layout: Some(&layout),
+            vertex: gpu::VertexState {
+                module: &self.shader,
+                entry_point: Some(vertex),
+                compilation_options: Default::default(),
+                buffers: &buffers[..2 + usize::from(v.ext)],
+            },
+            primitive: gpu::PrimitiveState {
+                cull_mode: if back {
+                    Some(gpu::Face::Front)
+                } else if v.double && !v.blend {
+                    None
+                } else {
+                    Some(gpu::Face::Back)
+                },
+                ..Default::default()
+            },
+            depth_stencil: Some(gpu::DepthStencilState {
+                format: gpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(!v.blend),
+                depth_compare: Some(if v.blend {
+                    gpu::CompareFunction::LessEqual
+                } else {
+                    gpu::CompareFunction::Less
+                }),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(gpu::FragmentState {
+                module: &self.shader,
+                entry_point: Some(fragment),
+                compilation_options: gpu::PipelineCompilationOptions {
+                    constants: &constants,
+                    ..Default::default()
+                },
+                targets: &[Some(gpu::ColorTargetState {
+                    format,
+                    blend: v.blend.then_some(gpu::BlendState::ALPHA_BLENDING),
+                    write_mask: gpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        self.draw.insert(key, pipeline);
     }
 
     pub fn bind(&self, device: &gpu::Device, b: &Buffers) -> Bindings {
