@@ -1,0 +1,8 @@
+{"engine":"webgl-nosort-batched","mode":"dynamic","n":50000,"cpu":18.235,"cpu95":19.99,"frame":18.551,"fps":53.905,"samples":136,"first":398.12,"adapter":"webgl"}
+{"engine":"webgl-nocull-batched","mode":"dynamic","n":50000,"cpu":18.505,"cpu95":23.89,"frame":19.774,"fps":50.571,"samples":129,"first":214.88,"adapter":"webgl"}
+{"engine":"webgl-nosort-batched","mode":"static","n":50000,"cpu":3.735,"cpu95":4.61,"frame":5.125,"fps":195.104,"samples":489,"first":184.97,"adapter":"webgl"}
+{"engine":"webgl-nocull-batched","mode":"static","n":50000,"cpu":0.265,"cpu95":0.48,"frame":9.381,"fps":106.599,"samples":267,"first":188.305,"adapter":"webgl"}
+{"engine":"webgl-nosort-batched","mode":"dynamic","n":100000,"cpu":48.135,"cpu95":53.645,"frame":49.171,"fps":20.337,"samples":52,"first":239.18,"adapter":"webgl"}
+{"engine":"webgl-nocull-batched","mode":"dynamic","n":100000,"cpu":39.97,"cpu95":51.315,"frame":42.159,"fps":23.72,"samples":60,"first":309.235,"adapter":"webgl"}
+{"engine":"ucgen","mode":"dynamic","n":50000,"cpu":2.855,"cpu95":3.53,"frame":4.419,"fps":226.306,"samples":567,"first":249.28,"draws":4,"uploaded":2400000,"visible":19414,"adapter":"nvidia lovelace"}
+{"engine":"ucgen","mode":"dynamic","n":100000,"cpu":5.27,"cpu95":6.145,"frame":8.85,"fps":112.998,"samples":284,"first":386.725,"draws":4,"uploaded":4800000,"visible":38755,"adapter":"nvidia lovelace"}

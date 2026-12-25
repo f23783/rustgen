@@ -25,7 +25,7 @@ try {
   } else {
     // malzeme başına bir BatchedMesh: three.js'te uzman kullanıcının elle yazacağı hızlı yol
     let vc = 0, ic = 0; for (const g of geos) { vc += g.attributes.position.count; ic += g.index.count; }
-    const bs = mats.map(m => { const b = new T.BatchedMesh(n, vc, ic, m); b.gid = geos.map(g => b.addGeometry(g)); scene.add(b); return b; });
+    const bs = mats.map(m => { const b = new T.BatchedMesh(n, vc, ic, m); if (engine.includes('nosort') || engine.includes('nocull')) b.sortObjects = false; if (engine.includes('nocull')) b.perObjectFrustumCulled = false; b.gid = geos.map(g => b.addGeometry(g)); scene.add(b); return b; });
     const at = [], M = new T.Matrix4(), E = new T.Euler();
     const put = (i, t) => { const o = i * 8; E.set(data[o + 3] + t * data[o + 5], data[o + 4] + t * data[o + 5] * .7, 0); M.makeRotationFromEuler(E); M.setPosition(data[o], data[o + 1], data[o + 2]); at[i][0].setMatrixAt(at[i][1], M); };
     for (let i = 0; i < n; i++) { const b = bs[data[i * 8 + 7]]; at.push([b, b.addInstance(b.gid[data[i * 8 + 6]])]); put(i, 0); }

@@ -1,0 +1,11 @@
+{"engine":"ucgen","mode":"dynamic","n":10000,"cpu":0.7,"cpu95":1.03,"frame":1.912,"fps":522.936,"samples":1310,"first":249.605,"draws":4,"uploaded":480000,"visible":3987,"adapter":"nvidia lovelace"}
+{"engine":"webgpu","mode":"dynamic","n":10000,"cpu":36.135,"cpu95":39.86,"frame":37.422,"fps":26.722,"samples":68,"first":729.735,"adapter":"nvidia lovelace"}
+{"engine":"webgl","mode":"dynamic","n":10000,"cpu":11.79,"cpu95":13.74,"frame":12.206,"fps":81.927,"samples":206,"first":349.53,"adapter":"webgl"}
+{"engine":"webgpu-batched","mode":"dynamic","n":10000,"cpu":4.805,"cpu95":5.77,"frame":5.635,"fps":177.475,"samples":451,"first":234.08,"adapter":"nvidia lovelace"}
+{"engine":"webgl-batched","mode":"dynamic","n":10000,"cpu":3.335,"cpu95":4.34,"frame":3.7,"fps":270.298,"samples":677,"first":163.485,"adapter":"webgl"}
+{"engine":"ucgen","mode":"dynamic","n":100000,"cpu":5.32,"cpu95":6.13,"frame":8.379,"fps":119.345,"samples":299,"first":233.93,"draws":4,"uploaded":4800000,"visible":38755,"adapter":"nvidia lovelace"}
+{"engine":"webgpu-batched","mode":"dynamic","n":100000,"cpu":56.015,"cpu95":61.845,"frame":58.201,"fps":17.182,"samples":44,"first":396.82,"adapter":"nvidia lovelace"}
+{"engine":"webgl-batched","mode":"dynamic","n":100000,"cpu":51.115,"cpu95":55.145,"frame":52.254,"fps":19.137,"samples":49,"first":413.38,"adapter":"webgl"}
+{"engine":"ucgen","mode":"static","n":100000,"cpu":0.095,"cpu95":0.215,"frame":2.393,"fps":417.899,"samples":1046,"first":332.12,"draws":4,"uploaded":0,"visible":38755,"adapter":"nvidia lovelace"}
+{"engine":"webgl-batched","mode":"static","n":100000,"cpu":15.375,"cpu95":16.845,"frame":16.068,"fps":62.235,"samples":157,"first":441.095,"adapter":"webgl"}
+{"engine":"ucgen","mode":"dynamic","n":10000,"cpu":0.715,"cpu95":1.12,"frame":2.142,"fps":466.818,"samples":1169,"first":348.75,"draws":4,"uploaded":480000,"visible":3987,"adapter":"nvidia lovelace"}
