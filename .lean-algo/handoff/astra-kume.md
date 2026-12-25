@@ -20,6 +20,12 @@ Bu dosya tek kaynaktır. `astra-render.md`, `astra-render-doku.md`, `astra-golge
 8. `read_visible_count` iki yolun toplamıdır. `draw_calls` / `shadow_draws` gerçek çizim komutu sayısıdır (örnekli grup + küme sınıfı); buna dayanan eski sınamaları yalnız sayı değiştiği için güncelle ve hangisini neden değiştirdiğini yaz.
 9. Küme yolu hiç kullanılmıyorsa ek tampon, compute ve boru hattı oluşturulmaz; 4 geometri × 50 bin örnekli sahne bugünkü kadar ucuz kalır.
 
+## `cluster.rs` kullanım notları
+- `packed >> 8`, `Items::classes` dizinidir; `ClassSlice::key` = `Layout::variants` değeri. `first_index` u32 cinsinden dilim tabanı.
+- `select` girdisi: örnek sayıları `layout.bases` farklarından (sonuncusu için `layout.instances`), üçgen sayısı `draws.index_count / 3`. `items`'tan önce seçilen geometriler `ensure`'dan geçmeli. Geometri kimlikleri başka geometriyi gösterebilecekse (`SceneCache` `fresh`) `clear()`.
+- `items` `None` dönerse o karede her şey bugünkü yoldan çizilir.
+- Seçilen gruplar `Layout`'tan çıkarılırken geri kalanların `bases`, `instances`, `node_batch` numaraları yeniden sıkışık olmalı (gölgede görünüm dilimleri `instances`'a dayanır).
+
 ## Sınama (GPU yoksa `panic!`)
 (a) Aynı sahne `Never` ve `Always` ile **bayt bayt aynı görüntü**: Basic/Standard, düz gölgelendirme, köşe rengi, beş harita, teğetli/teğetsiz, uv1 + uv dönüşümü, maske, çift yüz, saydam komşu, yönlü + nokta gölgesi, maskeli ve saydam gölge düşürenler. Tam çakışan yüzeylerden kaçın (sıra atomiktir). (b) 300 rastgele düğüm, 5 kamera: `read_visible_count` CPU ile aynı. (c) `Auto`: 2000 tek örnekli geometri → `draw_calls` sınıf sayısı kadar; 4 geometri × 1000 örnek → 4 çizim; karma sahnede toplam doğru ve görüntü `Never` ile aynı. (d) Düğüm ekleme/silme/gizleme, malzeme sınıfı değişmesi, sonradan geometri ekleme, iki sahne arasında geçiş, `Clustering` değiştirme: görüntü baştan kurulan çiziciyle aynı. (e) Durağan ikinci karede yükleme 0, kayıt yok, `shadow_views` 0. (f) 65535 öğeden çok küme (dağıtım satırı). (g) dejenere/boş geometri. (h) WGSL doğrulaması ve depolama tamponu sayısı ≤ 8.
 Kum havuzunda gerçek GPU görünmezse SwiftShader kullan (`VK_ICD_FILENAMES`) ve yaz.

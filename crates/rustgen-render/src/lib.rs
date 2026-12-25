@@ -2,6 +2,7 @@
 mod buffers;
 mod bundle;
 mod cache;
+mod cluster;
 mod fullscreen;
 mod layout;
 mod pipeline;

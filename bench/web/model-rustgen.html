@@ -4,7 +4,7 @@ import * as S from './scene.js';
 const q = new URLSearchParams(location.search), mode = q.get('mode'), engine = q.get('engine'), M = S.MODEL(q);
 try {
   let dev; const rd = GPUAdapter.prototype.requestDevice; GPUAdapter.prototype.requestDevice = async function (...a) { dev = await rd.apply(this, a); dev.addEventListener('uncapturederror', e => { window.GPUERR ??= e.error.message; }); return dev; };
-  const m = await import('./pkg/rustgen_web.js'); await m.default();
+  const m = await import(engine === 'rustgen-eski' ? './pkg-eski/rustgen_web.js' : './pkg/rustgen_web.js'); await m.default();
   const bytes = new Uint8Array(await (await fetch(`/${M.name}.glb`)).arrayBuffer()), t00 = performance.now(), c = document.createElement('canvas'); c.width = S.W; c.height = S.H;
   const app = await m.Model.create(c, bytes, M.side ? M.side * 3 : 100, M.ambient, M.sun, mode !== 'static');
   const sh = S.SHADOW(q, M.reach); if (sh) app.shadow(new Float32Array(sh.sun ?? []), new Float32Array(sh.point ?? []));
