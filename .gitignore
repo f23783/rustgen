@@ -4,3 +4,5 @@ node_modules/
 .lean-algo/lean/.lake/
 bench/web/pkg/
 *.log
+
+bench/models/*.glb

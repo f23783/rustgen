@@ -28,3 +28,7 @@ export async function measure(draw, done, t00) {
   draw(1); await done(); const r = x => +x.toFixed(3);
   return { cpu: r(cpu[cpu.length >> 1]), cpu95: r(cpu[Math.floor(cpu.length * .95)]), frame: r(frame), fps: r(1000 / frame), samples: cpu.length, first: r(first) };
 }
+// Model sahneleri: ışık, kamera ve dönüş iki motorda aynı formülden gelir. side: kameranın gezdiği uzay.
+export const MODEL = q => { const name = q.get('model'), k = +(name.match(/\d+$/)?.[0] ?? 0); return k ? { name, side: Math.cbrt(k) * 3, ambient: .4, sun: 2.5 } : { name, side: 0, ambient: 1, sun: 2 }; };
+export const modelCam = (t, side) => side ? cameraAt(t, side) : [Math.sin(t * .5) * 3, 1, 11.5];
+export const spin = (i, t) => t * (.5 + (i % 7) / 7);

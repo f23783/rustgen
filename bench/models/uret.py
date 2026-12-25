@@ -1,0 +1,104 @@
+"""Deneme modellerini üretir (dış dosya indirmeden): ozellik.glb ve muze-<K>.glb. Kullanım: python3 -I uret.py [K ...]"""
+import io, json, struct, sys, math
+from pathlib import Path
+import numpy as np
+from PIL import Image
+
+class Glb:
+    def __init__(s):
+        s.bin = bytearray(); s.j = dict(asset=dict(version='2.0', generator='ucgen uret.py'), scene=0, scenes=[dict(nodes=[])], nodes=[], meshes=[], materials=[], accessors=[], bufferViews=[], images=[], textures=[], samplers=[dict(magFilter=9729, minFilter=9987)], extensionsUsed=[])
+    def view(s, b, target=None):
+        while len(s.bin) % 4: s.bin.append(0)
+        v = dict(buffer=0, byteOffset=len(s.bin), byteLength=len(b)); s.bin += b
+        if target: v['target'] = target
+        s.j['bufferViews'].append(v); return len(s.j['bufferViews']) - 1
+    def acc(s, a, kind, target=34962):
+        a = np.ascontiguousarray(a); ct = {'f': 5126, 'I': 5125, 'H': 5123, 'B': 5121}[a.dtype.char]
+        d = dict(bufferView=s.view(a.tobytes(), target), componentType=ct, count=len(a), type=kind)
+        if kind == 'VEC3' and target == 34962: d.update(min=a.min(0).tolist(), max=a.max(0).tolist())
+        s.j['accessors'].append(d); return len(s.j['accessors']) - 1
+    def tex(s, arr, sampler=0, fmt='PNG'):
+        b = io.BytesIO(); Image.fromarray(arr).save(b, fmt, **({'quality': 95, 'subsampling': 0} if fmt == 'JPEG' else {}))
+        s.j['images'].append(dict(bufferView=s.view(b.getvalue()), mimeType='image/' + fmt.lower())); s.j['textures'].append(dict(source=len(s.j['images']) - 1, sampler=sampler)); return len(s.j['textures']) - 1
+    def mat(s, **k): s.j['materials'].append(k); return len(s.j['materials']) - 1
+    def mesh(s, g, m, **extra):
+        a = dict(POSITION=s.acc(g['p'], 'VEC3'), **{k: s.acc(v, t) for k, v, t in [('NORMAL', g.get('n'), 'VEC3'), ('TEXCOORD_0', g.get('uv'), 'VEC2'), ('TEXCOORD_1', g.get('uv1'), 'VEC2'), ('TANGENT', g.get('t'), 'VEC4'), ('COLOR_0', g.get('c'), 'VEC4')] if v is not None})
+        p = dict(attributes=a, material=m, **extra)
+        if g.get('i') is not None: p['indices'] = s.acc(g['i'].astype('I').reshape(-1), 'SCALAR', 34963)
+        s.j['meshes'].append(dict(primitives=[p])); return len(s.j['meshes']) - 1
+    def node(s, root=True, **k):
+        s.j['nodes'].append(k); i = len(s.j['nodes']) - 1; k.setdefault('name', f'n{i}')
+        if root: s.j['scenes'][0]['nodes'].append(i)
+        return i
+    def save(s, path):
+        s.j['buffers'] = [dict(byteLength=len(s.bin))]; j = {k: v for k, v in s.j.items() if v != []}
+        js = json.dumps(j, separators=(',', ':')).encode(); js += b' ' * (-len(js) % 4); b = bytes(s.bin) + b'\0' * (-len(s.bin) % 4)
+        Path(path).write_bytes(struct.pack('<III', 0x46546C67, 2, 28 + len(js) + len(b)) + struct.pack('<II', len(js), 0x4E4F534A) + js + struct.pack('<II', len(b), 0x004E4942) + b)
+        print(path, f'{Path(path).stat().st_size / 1e6:.1f} MB', len(s.j['meshes']), 'mesh', len(s.j['nodes']), 'düğüm')
+
+def surface(f, u, v, wrap=True):
+    """f(U,V)→xyz yüzeyi: normal, uv ve teğet sonlu farkla."""
+    U, V = np.meshgrid(np.linspace(0, 1, u + 1), np.linspace(0, 1, v + 1)); e = 1e-4
+    P = f(U, V); du = f(U + e, V) - f(U - e, V); dv = f(U, V + e) - f(U, V - e)
+    n = np.cross(dv, du); l = np.linalg.norm(n, axis=-1, keepdims=True); n = np.where(l > 1e-12, n / np.maximum(l, 1e-12), P / np.maximum(np.linalg.norm(P, axis=-1, keepdims=True), 1e-9))
+    t = du - n * (du * n).sum(-1, keepdims=True); tl = np.linalg.norm(t, axis=-1, keepdims=True); t = np.where(tl > 1e-12, t / np.maximum(tl, 1e-12), [1., 0, 0]); w = np.sign((np.cross(n, t) * dv).sum(-1)); w[w == 0] = 1
+    a = np.arange((u + 1) * (v + 1)).reshape(v + 1, u + 1); q = [a[:-1, :-1], a[1:, :-1], a[:-1, 1:], a[1:, 1:]]
+    return dict(p=P.reshape(-1, 3).astype('f'), n=n.reshape(-1, 3).astype('f'), uv=np.stack([U, V], -1).reshape(-1, 2).astype('f'), t=np.concatenate([t, w[..., None]], -1).reshape(-1, 4).astype('f'),
+                i=np.stack([q[0], q[1], q[2], q[2], q[1], q[3]], -1).reshape(-1, 3))
+def ball(r=1., bump=0., seed=0, u=32, v=20):
+    g = np.random.default_rng(seed); k = g.integers(1, 6, (4, 2)); ph = g.uniform(0, 6.28, 4); am = g.uniform(.3, 1, 4) * bump / 2
+    def f(U, V):
+        a, b = U * 2 * np.pi, V * np.pi; R = r * (1 + sum(m * np.sin(x * a + p) * np.sin(b) ** 2 * np.cos(y * b) for m, (x, y), p in zip(am, k, ph)))
+        return np.stack([-np.cos(a) * np.sin(b) * R, np.cos(b) * R, np.sin(a) * np.sin(b) * R], -1)
+    return surface(f, u, v)
+def quad(s=1.): return surface(lambda U, V: np.stack([(U - .5) * 2 * s, (.5 - V) * 2 * s, 0 * U], -1), 4, 4)
+
+def noise(n, seed, cells=8):
+    g = np.random.default_rng(seed); out = np.zeros((n, n))
+    for o in range(4):
+        c = cells << o; a = g.random((c, c)); im = Image.fromarray((np.pad(a, ((1, 2), (1, 2)), 'wrap') * 255).astype('uint8')).resize((n * (c + 3) // c, n * (c + 3) // c), Image.BICUBIC); s = n // c; out += np.asarray(im)[s:s + n, s:s + n] / 255 / 2 ** o
+    return (out - out.min()) / np.ptp(out)
+def tiles(n, seed, a, b, k=8):
+    y, x = np.mgrid[0:n, 0:n] * k // n; h = noise(n, seed)[..., None]; c = np.where(((x + y) % 2)[..., None] == 0, a, b) * (.7 + .3 * h); return np.clip(c, 0, 255).astype('uint8')
+def normalmap(h, s=4.):
+    dx = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * s; dy = (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * s; n = np.stack([-dx, -dy, np.ones_like(h) * .1 * s / 4], -1); n /= np.linalg.norm(n, axis=-1, keepdims=True); return ((n * .5 + .5) * 255).round().astype('uint8')
+def orm(n, seed): h = noise(n, seed); return np.stack([.3 + .7 * h, .15 + .8 * noise(n, seed + 1), (noise(n, seed + 2) > .5) * 1.], -1).__mul__(255).astype('uint8')
+
+def ozellik(path):
+    g = Glb(); g.j['samplers'] += [dict(magFilter=9728, minFilter=9728, wrapS=33071, wrapT=33071), dict(magFilter=9729, minFilter=9987, wrapS=33648, wrapT=33648), dict(magFilter=9729, minFilter=9729)]
+    base = g.tex(tiles(512, 1, [230, 90, 60], [240, 220, 180])); jpg = g.tex(tiles(256, 5, [60, 120, 170], [230, 230, 235]), fmt='JPEG'); rm = g.tex(orm(512, 2)); nm = g.tex(normalmap(noise(512, 3), 6)); em = g.tex((tiles(256, 4, [255, 160, 30], [0, 0, 0], 6)))
+    px = np.array([[[255, 0, 0], [0, 255, 0]], [[0, 0, 255], [255, 255, 0]]], 'uint8'); near = g.tex(px, 1); mir = g.tex(px.repeat(32, 0).repeat(32, 1), 2)
+    yy, xx = np.mgrid[0:256, 0:256] / 256; holes = np.dstack([tiles(256, 7, [90, 180, 120], [40, 90, 60]), ((np.sin(xx * 40) * np.sin(yy * 40) * .5 + .5) * 255).astype('uint8')]); hole = g.tex(holes); nomip = g.tex(tiles(512, 8, [255, 255, 255], [20, 20, 20], 64), 3)
+    P = lambda **k: dict(pbrMetallicRoughness=dict(dict(metallicFactor=0., roughnessFactor=.6), **k)); T = lambda i, **k: dict(index=i, **k); notan = lambda d: {k: v for k, v in d.items() if k != 't'}
+    b = ball(.85); q = quad(.8); rng = np.random.default_rng(0); col = dict(notan(b), c=np.concatenate([(b['n'] * .5 + .5), np.ones((len(b['p']), 1))], 1).astype('f')); uv1 = dict(notan(q), uv1=(q['uv'] * 3).astype('f'))
+    X = 'KHR_texture_transform'; g.j['extensionsUsed'] += [X, 'KHR_materials_unlit', 'KHR_materials_emissive_strength', 'KHR_lights_punctual']
+    items = [
+        (b, P(baseColorTexture=T(base))), (b, P(baseColorTexture=T(jpg), roughnessFactor=.25)), (b, P(metallicFactor=1., roughnessFactor=1., metallicRoughnessTexture=T(rm), baseColorFactor=[.9, .7, .4, 1])),
+        (b, dict(P(baseColorFactor=[.6, .6, .65, 1], roughnessFactor=.4), normalTexture=T(nm))), (notan(b), dict(P(baseColorFactor=[.6, .6, .65, 1], roughnessFactor=.4), normalTexture=T(nm, scale=.7))), (b, dict(P(baseColorTexture=T(base)), occlusionTexture=T(rm, strength=.9))),
+        (b, dict(P(baseColorFactor=[.05, .05, .05, 1]), emissiveTexture=T(em), emissiveFactor=[1, 1, 1], extensions=dict(KHR_materials_emissive_strength=dict(emissiveStrength=1.5)))), (q, P(baseColorTexture=T(near))), (dict(q, uv=(q['uv'] * 4 - 1).astype('f')), P(baseColorTexture=T(mir))),
+        (uv1, P(baseColorTexture=T(base, texCoord=1))), (q, P(baseColorTexture=T(jpg, extensions={X: dict(offset=[.2, .1], rotation=.6, scale=[2, 1.5])}))), (q, dict(P(baseColorTexture=T(hole)), alphaMode='MASK', alphaCutoff=.45, doubleSided=True)),
+        (q, dict(P(baseColorTexture=T(hole), baseColorFactor=[1, 1, 1, .7]), alphaMode='BLEND')), (b, dict(P(baseColorFactor=[.2, .5, .9, .45], roughnessFactor=.1), alphaMode='BLEND', doubleSided=True)), (q, dict(P(baseColorTexture=T(base)), extensions=dict(KHR_materials_unlit={}))),
+        (col, P(roughnessFactor=.8)), ({k: b[k] for k in ('p', 'i')}, P(baseColorFactor=[.8, .5, .3, 1])), (dict(q, uv=(q['uv'] * 6).astype('f')), P(baseColorTexture=T(nomip))),
+        (b, dict(P(baseColorTexture=T(base), metallicRoughnessTexture=T(rm), metallicFactor=1., roughnessFactor=1.), normalTexture=T(nm), occlusionTexture=T(rm), emissiveTexture=T(em), emissiveFactor=[.3, .3, .3])), (q, dict(P(baseColorFactor=[.9, .3, .5, 1]), doubleSided=True)),
+    ]
+    for n, (geo, m) in enumerate(items):
+        x, y = (n % 5 - 2) * 2.1, (1.5 - n // 5) * 2.1; extra = {}
+        if n == 19: extra = dict(rotation=[0, math.sin(1.35), 0, math.cos(1.35)])
+        elif n % 3 == 1: extra = dict(rotation=[.1961, .1961, 0, .9608], scale=[1, .8, 1.1])
+        g.node(mesh=g.mesh(geo, g.mat(**m)), translation=[x, y, 0], **extra)
+    # iç içe düğümler ve iki üst üste saydam yüzey
+    s = g.mesh(ball(.3), g.mat(**P(baseColorTexture=T(jpg)))); c2 = g.node(False, mesh=s, translation=[.7, 0, 0], scale=[.6, .6, .6]); c1 = g.node(False, mesh=s, translation=[.8, 0, 0], rotation=[0, 0, .3827, .9239], children=[c2]); g.node(mesh=s, translation=[-5.6, 3.2, .8], children=[c1])
+    for z, c in [(1.6, [1, .2, .2, .5]), (1.2, [.2, .4, 1, .5])]: g.node(mesh=g.mesh(quad(.5), g.mat(**dict(P(baseColorFactor=c), alphaMode='BLEND'))), translation=[4.6 + z * .3, -3.0, z])
+    g.j['extensions'] = dict(KHR_lights_punctual=dict(lights=[dict(type='point', color=[1, .8, .6], intensity=30.)])); g.node(translation=[0, 0, 3.5], extensions=dict(KHR_lights_punctual=dict(light=0)))
+    g.save(path)
+
+def muze(path, K):
+    g = Glb(); r = np.random.default_rng(42); mats = []
+    for m in range(8):
+        c = r.integers(60, 250, (2, 3)); mats.append(g.mat(pbrMetallicRoughness=dict(baseColorTexture=dict(index=g.tex(tiles(512, m, c[0], c[1]), fmt='JPEG')), metallicRoughnessTexture=dict(index=g.tex(orm(512, 20 + m))), metallicFactor=.6, roughnessFactor=1.), normalTexture=dict(index=g.tex(normalmap(noise(512, 40 + m), 3)))))
+    side = K ** (1 / 3) * 3.
+    for k in range(K): g.node(mesh=g.mesh(ball(r.uniform(.6, 1.1), .5, k, *[(12, 8), (16, 12), (24, 16)][k % 3]), mats[k % 8]), translation=((r.random(3) - .5) * side).tolist())
+    g.save(path)
+
+here = Path(__file__).parent; ozellik(here / 'ozellik.glb')
+for k in map(int, sys.argv[1:] or ['2000']): muze(here / f'muze-{k}.glb', k)

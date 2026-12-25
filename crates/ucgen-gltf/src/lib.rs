@@ -1,4 +1,11 @@
 //! glTF 2.0 / GLB → `ucgen_core::Scene`.
+mod geometry;
+mod material;
+mod parse;
+mod scene;
+
+const IMAGE_LIMIT: usize = 256 << 20;
+
 use ucgen_core::{NodeId, PerspectiveCamera, Scene};
 
 #[derive(Debug)]
@@ -26,7 +33,17 @@ pub struct DecodedImage {
     pub rgba: Vec<u8>,
 }
 
-pub struct Document {/* özel */}
+pub struct Document {
+    model: gltf::Document,
+    buffers: Vec<Vec<u8>>,
+    images: Vec<EncodedImage>,
+    transforms: Vec<material::ExtraTransforms>,
+    warnings: Vec<String>,
+}
+
+fn invalid(reason: impl ToString) -> Error {
+    Error::Invalid(reason.to_string())
+}
 
 #[derive(Debug)]
 pub struct Loaded {
@@ -46,10 +63,10 @@ impl Document {
         bytes: &[u8],
         resolve: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
     ) -> Result<Self, Error> {
-        todo!()
+        parse::read(bytes, resolve)
     }
     pub fn images(&self) -> &[EncodedImage] {
-        todo!()
+        &self.images
     }
     /// `images`: `self.images()` ile aynı sırada. Hata olursa sahne değişmeden kalır.
     pub fn instantiate(
@@ -57,16 +74,78 @@ impl Document {
         scene: &mut Scene,
         images: Vec<DecodedImage>,
     ) -> Result<Loaded, Error> {
-        todo!()
+        scene::instantiate(self, scene, images)
     }
 }
 
 #[cfg(feature = "decode")]
 pub fn decode(image: &EncodedImage) -> Result<DecodedImage, Error> {
-    todo!()
+    decode_limited(image, IMAGE_LIMIT)
+}
+
+#[cfg(feature = "decode")]
+fn decode_limited(image: &EncodedImage, remaining: usize) -> Result<DecodedImage, Error> {
+    use image::ImageDecoder;
+    let error = |e: image::ImageError| Error::Image(e.to_string());
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(&image.bytes))
+        .with_guessed_format()
+        .map_err(|e| Error::Image(e.to_string()))?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
+    limits.max_alloc = Some(IMAGE_LIMIT as u64);
+    reader.limits(limits);
+    let decoder = reader.into_decoder().map_err(error)?;
+    let (width, height) = decoder.dimensions();
+    if u64::from(width) * u64::from(height) > (remaining / 4) as u64
+        || decoder.total_bytes() > IMAGE_LIMIT as u64
+    {
+        return Err(Error::Image("Görüntü çok büyük".into()));
+    }
+    let decoded = image::DynamicImage::from_decoder(decoder).map_err(error)?;
+    Ok(DecodedImage {
+        width,
+        height,
+        rgba: decoded.into_rgba8().into_raw(),
+    })
 }
 /// Dosyayı ve yanındaki kaynakları okuyup sahneye ekler.
 #[cfg(all(feature = "decode", not(target_arch = "wasm32")))]
 pub fn load_file(path: impl AsRef<std::path::Path>, scene: &mut Scene) -> Result<Loaded, Error> {
-    todo!()
+    use std::{
+        fs,
+        path::{Component, Path},
+    };
+    let path = path.as_ref();
+    let missing = |_| Error::Missing(path.display().to_string());
+    let bytes = fs::read(path).map_err(missing)?;
+    let base = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .canonicalize()
+        .map_err(missing)?;
+    let doc = Document::parse(&bytes, &mut |name| {
+        let relative = Path::new(name);
+        if name.contains(['\\', ':'])
+            || relative
+                .components()
+                .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+        {
+            return None;
+        }
+        let file = base.join(relative).canonicalize().ok()?;
+        if !file.starts_with(&base) || !file.is_file() {
+            return None;
+        }
+        fs::read(file).ok()
+    })?;
+    let mut remaining = IMAGE_LIMIT;
+    let mut images = Vec::new();
+    for encoded in doc.images() {
+        let decoded = decode_limited(encoded, remaining)?;
+        remaining -= decoded.rgba.len();
+        images.push(decoded);
+    }
+    doc.instantiate(scene, images)
 }
