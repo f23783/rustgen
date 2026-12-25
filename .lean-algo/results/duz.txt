@@ -1,0 +1,1 @@
+Düz 100000, hepsi kirli: ortanca 0.527033 ms
