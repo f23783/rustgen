@@ -20,14 +20,25 @@ export function cameraAt(t, side) { const a = t * .2; return [Math.sin(a) * side
 const ch = new MessageChannel(), q = []; ch.port1.onmessage = () => q.shift()?.();
 const tick = () => new Promise(r => { q.push(r); ch.port2.postMessage(0); });
 export const fence = (dev, gl) => dev ? () => dev.queue.onSubmittedWorkDone() : async () => { const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); while (gl.clientWaitSync(s, 0, 0) === gl.TIMEOUT_EXPIRED) await tick(); gl.deleteSync(s); };
-// cpu: ana iş parçacığının kare başına ortanca süresi. frame: en çok 2 kare uçuştayken ortalama kare süresi (gerçek akış hızı).
-export async function measure(draw, done, t00) {
-  draw(0); await done(); const first = performance.now() - t00;
-  let k = 1; const run = async (ms, min, rec) => { const fly = [], t0 = performance.now(); let c = 0; while (performance.now() - t0 < ms || c < min) { const a = performance.now(); draw(k++ / 60); rec?.push(performance.now() - a); c++; fly.push(done()); if (fly.length >= 2) await fly.shift(); await tick(); } await Promise.all(fly); return (performance.now() - t0) / c; };
-  const quick = new URLSearchParams(location.search).has('hizli');   // yalnız görüntü için
-  await run(quick ? 100 : 1200, 8); const cpu = [], frame = await run(quick ? 100 : 2500, 12, cpu); cpu.sort((a, b) => a - b);
-  draw(1); await done(); const r = x => +x.toFixed(3);
-  return { cpu: r(cpu[cpu.length >> 1]), cpu95: r(cpu[Math.floor(cpu.length * .95)]), frame: r(frame), fps: r(1000 / frame), samples: cpu.length, first: r(first) };
+// WebGPU tuvali, sayfaya eklenmemişken bile her görevde takas dokusu ayırır; eklenmemiş WebGL tuvali hiç takas yapmaz.
+// Yalnız motoru ölçerken ikisini eşitlemek için WebGPU kareleri kalıcı bir dokuya çizilir (swap = false).
+let swap = true;
+if ('gpu' in navigator) {
+  const P = GPUCanvasContext.prototype, conf = P.configure, cur = P.getCurrentTexture, own = new WeakMap(); P.configure = function (d) { own.set(this, { d }); return conf.call(this, d); };
+  P.getCurrentTexture = function () { if (swap) return cur.call(this); const o = own.get(this), w = this.canvas.width, h = this.canvas.height; if (o.t?.width !== w || o.t?.height !== h) o.t = o.d.device.createTexture({ size: [w, h], format: o.d.format, usage: (o.d.usage ?? 16) | 16, viewFormats: o.d.viewFormats ?? [] }); return o.t; };
+}
+// cpu: ana iş parçacığının kare başına ortanca süresi.
+// motor: tuval takası olmadan, en çok 8 kare uçuştayken ortalama kare süresi. Yalnız motorun hızı.
+// sunum: tuval sayfada, kareler requestAnimationFrame ile, vsync ve kare sınırı kapalı. Kullanıcının gördüğüne en yakın olan.
+export async function measure(draw, done, t00, canvas) {
+  draw(0); await done(); const first = performance.now() - t00, quick = new URLSearchParams(location.search).has('hizli');   // hizli: yalnız görüntü için
+  const raf = () => new Promise(requestAnimationFrame), cpu = []; let k = 1; swap = false;
+  const run = async (ms, min, rec) => { const fly = [], t0 = performance.now(); let c = 0; while (performance.now() - t0 < ms || c < min) { const a = performance.now(); draw(k++ / 60); rec?.push(performance.now() - a); c++; fly.push(done()); if (fly.length >= 8) await fly.shift(); await tick(); } await Promise.all(fly); return (performance.now() - t0) / c; };
+  await run(quick ? 100 : 900, 8); const motor = await run(quick ? 100 : 1500, 12, cpu);
+  swap = true; document.body.append(canvas); for (let i = 0; i < 20; i++) { await raf(); draw(k++ / 60); }
+  const t0 = performance.now(), T = quick ? 60 : 1500; let n = 0; while (performance.now() - t0 < T || n < 12) { await raf(); draw(k++ / 60); n++; } await done(); const sunum = (performance.now() - t0) / n;
+  await raf(); draw(1); await done(); cpu.sort((a, b) => a - b); const r = x => +x.toFixed(3);
+  return { cpu: r(cpu[cpu.length >> 1]), motor: r(motor), sunum: r(sunum), samples: cpu.length, first: r(first) };
 }
 // Model sahneleri: ışık, kamera ve dönüş iki motorda aynı formülden gelir. side: kameranın gezdiği uzay.
 const orbit = t => [Math.sin(t * .5) * 3, 1, 11.5];

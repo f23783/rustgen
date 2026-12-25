@@ -7,7 +7,8 @@ try {
   const T = await import(gpu ? 'three/webgpu' : 'three'), { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
   const bytes = await (await fetch(`/${M.name}.glb`)).arrayBuffer(), t00 = performance.now();
   const r = gpu ? new T.WebGPURenderer({ antialias: false, powerPreference: 'high-performance' }) : new T.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-  if (gpu) { await r.init(); if (!r.backend.isWebGPUBackend) throw Error('WebGPU yok'); }
+  if (gpu) { await r.init(); r.frameAutoUpdate = false;   // döngü rAF'tan hızlı çizer; kare numarası her çizimde artmazsa gölge atlanır
+    if (!r.backend.isWebGPUBackend) throw Error('WebGPU yok'); }
   r.setSize(S.W, S.H); const scene = new T.Scene(); scene.background = new T.Color(0x101418);
   const cam = new T.PerspectiveCamera(60, S.W / S.H, .1, M.side ? M.side * 3 : 100); scene.add(new T.AmbientLight(0xffffff, M.ambient)); const sun = new T.DirectionalLight(0xffffff, M.sun); sun.position.set(3, 5, 2); scene.add(sun);
   const g = await new GLTFLoader().parseAsync(bytes, ''); let step = () => {};
@@ -23,10 +24,9 @@ try {
     if (mode !== 'static') step = t => { for (let i = 0; i < items.length; i++) { const m = items[i], [b, id] = at.get(m); X.makeRotationY(S.spin(i, t)); X.setPosition(m.position); b.setMatrixAt(id, X); } };
   }
   const meshes = []; scene.traverse(o => { if (o.isMesh) meshes.push(o); }); const still = S.threeShadow(T, r, scene, sun, meshes, S.SHADOW(q, M.reach));
-  const draw = t => { step(t); cam.position.set(...M.cam(t)); cam.lookAt(0, 0, 0); r.render(scene, cam); };
+  const draw = t => { if (gpu) r.updateFrame(); step(t); cam.position.set(...M.cam(t)); cam.lookAt(0, 0, 0); r.render(scene, cam); };
   if (still) { draw(0); draw(0); still(); }
-  const m = await S.measure(draw, S.fence(gpu ? r.backend.device : null, gpu ? null : r.getContext()), t00);
-  document.body.append(r.domElement); await new Promise(f => setTimeout(f, 50)); draw(1);
+  const m = await S.measure(draw, S.fence(gpu ? r.backend.device : null, gpu ? null : r.getContext()), t00, r.domElement);
   window.RESULT = { engine, mode, model: M.name, ...m, meshes: items.length };
 } catch (e) { window.RESULT = { engine, mode, model: M.name, error: String(e.stack || e) }; }
 </script>
