@@ -1,4 +1,4 @@
-use crate::{Geometry, Material, Texture, TextureId};
+use crate::{Geometry, Material, Shadow, Texture, TextureId};
 use bytemuck::{Pod, Zeroable};
 use glam::{Affine3A, Quat, Vec3};
 use std::ops::Range;
@@ -53,8 +53,13 @@ pub struct MeshRef {
     pub material: u32,
     /// 1 = görünür (ataları dahil)
     pub visible: u32,
-    pub _pad: u32,
+    /// `CAST` ve `RECEIVE` bitleri
+    pub flags: u32,
 }
+/// Düğüm gölge düşürür.
+pub const CAST: u32 = 1;
+/// Düğüm gölge alır.
+pub const RECEIVE: u32 = 2;
 pub const NONE: u32 = u32::MAX;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +73,7 @@ pub enum Light {
         color: Vec3,
         intensity: f32,
         direction: Vec3,
+        shadow: Option<Shadow>,
     },
     Point {
         color: Vec3,
@@ -75,6 +81,7 @@ pub enum Light {
         position: Vec3,
         distance: f32,
         decay: f32,
+        shadow: Option<Shadow>,
     },
 }
 
@@ -256,7 +263,7 @@ impl Scene {
             geometry: g.0,
             material: m.0,
             visible,
-            _pad: 0,
+            flags: 0,
         });
         self.dirty.push(true);
         self.dirty_count += 1;
@@ -414,6 +421,16 @@ impl Scene {
         }
         Ok(())
     }
+    /// Düğümün gölge düşürmesi ve alması; three.js gibi ikisi de başta kapalıdır ve çocuklara geçmez.
+    pub fn set_shadow(&mut self, id: NodeId, cast: bool, receive: bool) -> Result<(), SceneError> {
+        let slot = self.slot(id)?;
+        let flags = cast as u32 * CAST | receive as u32 * RECEIVE;
+        if self.meshes[slot].flags != flags {
+            self.meshes[slot].flags = flags;
+            self.structure_version += 1;
+        }
+        Ok(())
+    }
     pub fn contains(&self, id: NodeId) -> bool {
         self.slot(id).is_ok()
     }
@@ -500,7 +517,7 @@ impl Scene {
     pub fn dirty_ranges(&self) -> &[Range<u32>] {
         &self.ranges
     }
-    /// Düğüm ekleme/silme/taşıma, görünürlük ve geometri eklemede artar. Artınca çizici her şeyi yeniden yükler.
+    /// Düğüm ekleme/silme/taşıma, görünürlük, gölge bayrağı ve geometri eklemede artar. Artınca çizici her şeyi yeniden yükler.
     pub fn structure_version(&self) -> u64 {
         self.structure_version
     }

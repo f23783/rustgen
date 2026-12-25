@@ -18,7 +18,7 @@ struct MeshRef {
     geometry: u32,
     material: u32,
     visible: u32,
-    padding: u32,
+    flags: u32,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;

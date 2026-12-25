@@ -85,12 +85,14 @@ impl Objects {
                     position,
                     distance: light.range().unwrap_or(0.),
                     decay: 2.,
+                    shadow: None,
                 }),
                 // Çekirdek, ışığın geliş yönünün tersini bekler.
                 Kind::Directional => self.lights.push(Light::Directional {
                     color,
                     intensity,
                     direction: z,
+                    shadow: None,
                 }),
                 Kind::Spot { .. } => self.warnings.push("Spot ışık atlandı".into()),
             }

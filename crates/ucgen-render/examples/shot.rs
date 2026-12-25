@@ -24,6 +24,7 @@ fn scene_at(n: usize, t: f64) -> (Scene, PerspectiveCamera) {
             color: Vec3::ONE,
             intensity: 2.5,
             direction: Vec3::new(3., 5., 2.),
+            shadow: None,
         },
     ];
     let geometry = [

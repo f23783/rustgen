@@ -258,6 +258,7 @@ fn back_face_point_cutoff_and_emission() {
         position: Vec3::Z * 2.,
         distance: 1.,
         decay: 2.,
+        shadow: None,
     });
     assert_eq!(center(&mut s), [0, 0, 64, 255]);
     if let Light::Point { distance, .. } = &mut s.lights[0] {
@@ -546,6 +547,7 @@ fn sun(direction: Vec3, color: Vec3) -> Light {
         direction,
         color,
         intensity: 2.,
+        shadow: None,
     }
 }
 

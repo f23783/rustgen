@@ -148,7 +148,7 @@ mod tests {
             geometry,
             material,
             visible,
-            _pad: 0,
+            flags: 0,
         };
         let meshes = [
             mesh(1, 0, 1),
@@ -184,7 +184,7 @@ mod tests {
             geometry,
             material,
             visible: 1,
-            _pad: 0,
+            flags: 0,
         };
         let meshes = [
             mesh(10, 0),

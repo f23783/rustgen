@@ -72,6 +72,7 @@ impl Stage {
                 color: Vec3::ONE,
                 intensity: sun,
                 direction: Vec3::new(3.0, 5.0, 2.0).normalize(),
+                shadow: None,
             },
         ];
         let camera = PerspectiveCamera {

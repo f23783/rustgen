@@ -208,6 +208,7 @@ fn nested_matrix_lights_and_camera() {
         distance,
         decay,
         color,
+        ..
     } = scene.lights[0]
     else {
         panic!()

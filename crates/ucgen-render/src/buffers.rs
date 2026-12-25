@@ -39,6 +39,7 @@ impl From<&Light> for GpuLight {
                 color,
                 intensity,
                 direction,
+                ..
             } => Self {
                 color: (color * intensity).to_array(),
                 kind: 1,
@@ -51,6 +52,7 @@ impl From<&Light> for GpuLight {
                 position,
                 distance,
                 decay,
+                ..
             } => Self {
                 color: (color * intensity).to_array(),
                 kind: 2,
