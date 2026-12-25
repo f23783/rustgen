@@ -1,4 +1,4 @@
-"""Deneme modellerini üretir (dış dosya indirmeden): ozellik.glb, golge.glb ve muze-<K>.glb. Kullanım: python3 -I uret.py [K ...]"""
+"""Deneme modellerini üretir (dış dosya indirmeden): ozellik.glb, golge.glb, muze-<K>.glb ve karma-<K>.glb. Kullanım: python3 -I uret.py [K | karma-K ...]"""
 import io, json, struct, sys, math
 from pathlib import Path
 import numpy as np
@@ -117,6 +117,42 @@ def muze(path, K, fmt='JPEG'):
     for k in range(K): g.node(mesh=g.mesh(ball(r.uniform(.6, 1.1), .5, k, *[(12, 8), (16, 12), (24, 16)][k % 3]), mats[k % 8]), translation=((r.random(3) - .5) * side).tolist())
     g.save(path)
 
+def karma(path, K):
+    """Küme + örnekli yol aynı karede: ~%70 benzersiz küçük geometri (10 malzeme sınıfı, saydam en çok 10), ~%25 üç paylaşılan mesh, 4 büyük, ~%5 iç içe."""
+    g = Glb(); r = np.random.default_rng(42); P = lambda **k: dict(pbrMetallicRoughness=dict(dict(metallicFactor=0., roughnessFactor=.6), **k)); T = lambda i, **k: dict(index=i, **k)
+    base = g.tex(tiles(256, 1, [230, 90, 60], [240, 220, 180]), fmt='JPEG'); rm = g.tex(orm(256, 2)); nm = g.tex(normalmap(noise(256, 3), 4)); yy, xx = np.mgrid[0:256, 0:256] / 256
+    hole = g.tex(np.dstack([tiles(256, 7, [90, 180, 120], [40, 90, 60]), ((np.sin(xx * 50.27) * np.sin(yy * 25.13) * .5 + .5) * 255).astype('uint8')]))
+    mats = [g.mat(**m) for m in [
+        P(baseColorFactor=[.8, .5, .3, 1]), P(baseColorTexture=T(base)), dict(P(metallicFactor=1., roughnessFactor=1., metallicRoughnessTexture=T(rm)), normalTexture=T(nm)),
+        dict(P(baseColorFactor=[.6, .6, .65, 1], roughnessFactor=.4), normalTexture=T(nm)), P(roughnessFactor=.8), P(baseColorTexture=T(base, texCoord=1)),
+        dict(P(baseColorTexture=T(hole)), alphaMode='MASK', alphaCutoff=.45, doubleSided=True), dict(P(baseColorFactor=[.9, .3, .5, 1]), doubleSided=True),
+        dict(P(baseColorFactor=[.05, .05, .05, 1]), emissiveFactor=[1., .6, .15]), dict(P(baseColorFactor=[.2, .5, .9, .45], roughnessFactor=.1), alphaMode='BLEND')]]
+    def small(k, c):
+        b = ball(r.uniform(.6, 1.1), .5, k, *[(10, 6), (12, 8), (16, 10), (20, 12), (24, 16), (28, 16)][r.integers(6)])
+        geo = {q: b[q] for q in ('p', 'n', 'uv', 'i')}
+        if c == 2: geo['t'] = b['t']
+        if c == 4: geo['c'] = np.concatenate([b['n'] * .5 + .5, np.ones((len(b['p']), 1))], 1).astype('f')
+        if c == 5: geo['uv1'] = (b['uv'] * [6, 3]).astype('f')
+        return g.mesh(geo, mats[c])
+    side = K ** (1 / 3) * 3.; at = lambda: ((r.random(3) - .5) * side).tolist()
+    ninst, nchain = K // 4, K // 60; nuniq = K - 4 - ninst - 3 * nchain
+    for k in range(nuniq):
+        c = k % 10
+        if c == 9 and k >= 100: c = k // 10 % 9  # saydam yalnız ilk 100'de: en çok 10 düğüm
+        g.node(mesh=small(k, c), translation=at())
+    shared = [g.mesh(ball(.8, .5, K + n, *uv), mats[m]) for n, (uv, m) in enumerate([((16, 12), 1), ((24, 16), 2), ((20, 14), 1)])]
+    for k in range(ninst):
+        a = r.uniform(0, math.pi); g.node(mesh=shared[k % 3], translation=at(), rotation=[0, math.sin(a), 0, math.cos(a)])
+    for k in range(4): g.node(mesh=g.mesh(ball(2., .5, K + 10 + k, 64, 48), mats[[1, 2, 3, 0][k]]), translation=at())
+    for k in range(nchain):
+        kid = None
+        for d, scale in [(2, [.7, .7, .7]), (1, [1.3, .6, .9]), (0, [1., 1.5, .7])]:
+            n = nuniq + 3 * k + d; extra = {} if kid is None else dict(children=[kid])
+            kid = g.node(d == 0, mesh=small(n, n % 9), translation=at() if d == 0 else [1.6, .4, 0], rotation=[0, 0, .3827, .9239], scale=scale, **extra)
+    g.save(path)
+
 if __name__ == '__main__':
   here = Path(__file__).parent; ozellik(here / 'ozellik.glb'); golge(here / 'golge.glb')
-  for k in map(int, sys.argv[1:] or ['2000']): muze(here / f'muze-{k}.glb', k)
+  for a in sys.argv[1:] or ['2000', 'karma-600']:
+    if a.startswith('karma-'): karma(here / f'{a}.glb', int(a[6:]))
+    else: muze(here / f'muze-{int(a)}.glb', int(a))

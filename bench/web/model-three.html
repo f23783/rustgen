@@ -13,6 +13,7 @@ try {
   const cam = new T.PerspectiveCamera(60, S.W / S.H, .1, M.side ? M.side * 3 : 100); scene.add(new T.AmbientLight(0xffffff, M.ambient)); const sun = new T.DirectionalLight(0xffffff, M.sun); sun.position.set(3, 5, 2); scene.add(sun);
   const g = await new GLTFLoader().parseAsync(bytes, ''); let step = () => {};
   const items = []; g.scene.traverse(o => { if (o.isMesh) items.push(o); });
+  const at0 = o => { for (; o; o = o.parent) { const n = g.parser.associations.get(o)?.nodes; if (n !== undefined) return n; } }; items.sort((a, b) => at0(a) - at0(b));   // dönüş sırası: glTF düğüm numarası, rustgen gibi
   if (!batched) {
     scene.add(g.scene);
     if (mode === 'static') g.scene.traverse(o => { o.updateMatrix(); o.matrixAutoUpdate = false; });
