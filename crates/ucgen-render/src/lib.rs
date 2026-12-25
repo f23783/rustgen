@@ -5,6 +5,7 @@ mod cache;
 mod fullscreen;
 mod layout;
 mod pipeline;
+mod shadow;
 mod textures;
 mod transparent;
 
@@ -25,6 +26,10 @@ const DRAW_SIZE: u64 = size_of::<DrawIndexedIndirectArgs>() as u64;
 pub struct FrameStats {
     /// Scene draws, excluding mip generation and display conversion.
     pub draw_calls: u32,
+    /// Shadow views redrawn this frame.
+    pub shadow_views: u32,
+    /// Indirect draw groups per shadow view, including cached views.
+    pub shadow_draws: u32,
     /// A new opaque/masked render bundle was recorded this frame.
     pub bundle_recorded: bool,
     /// Scene data sent to the GPU, excluding the fixed frame uniform and GPU copies.
@@ -43,6 +48,7 @@ pub struct Renderer {
     bindings: Bindings,
     buffers: Buffers,
     cache: SceneCache,
+    shadows: Option<shadow::Shadows>,
     depth: Option<gpu::TextureView>,
     size: (u32, u32),
 }
@@ -86,7 +92,7 @@ impl Renderer {
     pub fn new(device: gpu::Device, queue: gpu::Queue, format: gpu::TextureFormat) -> Self {
         let pipelines = Pipelines::new(&device, &queue);
         let buffers = Buffers::new(&device);
-        let bindings = pipelines.bind(&device, &buffers);
+        let bindings = pipelines.bind(&device, &buffers, None);
         Self {
             device,
             queue,
@@ -98,6 +104,7 @@ impl Renderer {
             bindings,
             buffers,
             cache: SceneCache::default(),
+            shadows: None,
             depth: None,
             size: (0, 0),
         }
@@ -135,7 +142,7 @@ impl Renderer {
         if bytes == 0 {
             return;
         }
-        let b = &self.buffers;
+        let b = &self.buffers.batches;
         encoder.copy_buffer_to_buffer(&b.reset, 0, &b.indirect, 0, bytes);
         let mut pass = encoder.begin_compute_pass(&gpu::ComputePassDescriptor::default());
         pass.set_pipeline(&self.pipelines.cull);
@@ -177,15 +184,18 @@ impl Renderer {
         if self.transparent.runs.is_empty() {
             return;
         }
+        let pipelines = if self.shadows.is_some() {
+            self.pipelines.shadowed.as_ref().unwrap()
+        } else {
+            &self.pipelines.plain
+        };
         let b = &self.buffers;
         pass.set_bind_group(0, &self.bindings.draw, &[]);
         pass.set_vertex_buffer(0, b.vertices.slice(..));
         pass.set_index_buffer(b.indices.slice(..), gpu::IndexFormat::Uint32);
         for run in &self.transparent.runs {
             let v = run.class.variant;
-            pass.set_pipeline(
-                &self.pipelines.draw[&(v, run.back, gpu::TextureFormat::Rgba16Float)],
-            );
+            pass.set_pipeline(&pipelines.draw[&(v, run.back, gpu::TextureFormat::Rgba16Float)]);
             if let Some(id) = run.class.set {
                 pass.set_bind_group(1, &self.cache.textures.groups[id], &[]);
             }
@@ -224,7 +234,7 @@ impl Renderer {
             bytes: 0,
             rebind: false,
         };
-        let refresh = self
+        let changes = self
             .cache
             .sync(scene, &mut self.buffers, &self.pipelines.maps, &mut upload);
         let blend = !self.cache.layout.transparent.is_empty();
@@ -238,26 +248,52 @@ impl Renderer {
         self.transparent.prepare(
             scene,
             camera,
-            &self.cache.layout.transparent,
-            &self.cache.classes,
+            &self.cache,
+            &changes,
             &mut self.buffers,
             &mut upload,
         );
-        if upload.rebind {
-            self.bindings = self.pipelines.bind(&self.device, &self.buffers);
+        upload.rebind |= self.cache.has_shadows != self.shadows.is_some();
+        if self.cache.has_shadows {
+            self.pipelines.shadowed.get_or_insert_with(|| {
+                pipeline::DrawPipelines::new(&self.device, &self.pipelines.maps, true)
+            });
+            self.shadows
+                .get_or_insert_with(|| shadow::Shadows::new(&self.device))
+                .sync(
+                    scene,
+                    &changes,
+                    &mut self.cache,
+                    &self.buffers,
+                    &self.pipelines,
+                    &mut upload,
+                );
+        } else {
+            self.shadows = None;
         }
-        let bundle_recorded = refresh
+        if upload.rebind {
+            self.bindings = self.pipelines.bind(
+                &self.device,
+                &self.buffers,
+                self.shadows.as_ref().map(|s| &s.sampling),
+            );
+        }
+        let pipelines = if self.shadows.is_some() {
+            self.pipelines.shadowed.as_mut().unwrap()
+        } else {
+            &mut self.pipelines.plain
+        };
+        let bundle_recorded = (changes.refresh || upload.rebind)
             && self.opaque.update(
                 &self.device,
                 format,
-                &mut self.pipelines,
+                pipelines,
                 &self.cache,
                 &self.buffers,
                 &self.bindings.draw,
             );
         for run in &self.transparent.runs {
-            self.pipelines
-                .ensure(&self.device, run.class.variant, run.back, format);
+            pipelines.ensure(&self.device, run.class.variant, run.back, format);
         }
         let frame = Frame {
             view: camera.view().to_cols_array_2d(),
@@ -271,6 +307,9 @@ impl Renderer {
         self.queue
             .write_buffer(&self.buffers.frame, 0, bytemuck::bytes_of(&frame));
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        let (shadow_views, shadow_draws) = self.shadows.as_mut().map_or((0, 0), |s| {
+            (s.render(scene, &mut encoder, &mut upload), s.draws())
+        });
         self.cull(&mut encoder, frame.nodes);
         if blend {
             let composite = self.composite.as_ref().unwrap();
@@ -283,6 +322,8 @@ impl Renderer {
         FrameStats {
             draw_calls: (self.cache.layout.draws.len() + self.transparent.runs.len()) as u32,
             bundle_recorded,
+            shadow_views,
+            shadow_draws,
             uploaded_bytes: upload.bytes,
             nodes: frame.nodes,
         }
@@ -299,7 +340,7 @@ impl Renderer {
         DownloadBuffer::read_buffer(
             &self.device,
             &self.queue,
-            &self.buffers.indirect.slice(..bytes),
+            &self.buffers.batches.indirect.slice(..bytes),
             move |data| {
                 let count = data.map(|buffer| {
                     buffer

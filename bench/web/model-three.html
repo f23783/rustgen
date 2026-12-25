@@ -22,7 +22,9 @@ try {
     for (const [mat, list] of by) { let v = 0, x = 0; for (const m of list) { v += m.geometry.attributes.position.count; x += m.geometry.index.count; } const b = new T.BatchedMesh(list.length, v, x, mat); b.sortObjects = false; for (const m of list) { m.updateMatrix(); const id = b.addInstance(b.addGeometry(m.geometry)); b.setMatrixAt(id, m.matrix); at.set(m, [b, id]); } scene.add(b); }
     if (mode !== 'static') step = t => { for (let i = 0; i < items.length; i++) { const m = items[i], [b, id] = at.get(m); X.makeRotationY(S.spin(i, t)); X.setPosition(m.position); b.setMatrixAt(id, X); } };
   }
-  const draw = t => { step(t); cam.position.set(...S.modelCam(t, M.side)); cam.lookAt(0, 0, 0); r.render(scene, cam); };
+  const meshes = []; scene.traverse(o => { if (o.isMesh) meshes.push(o); }); const still = S.threeShadow(T, r, scene, sun, meshes, S.SHADOW(q, M.reach));
+  const draw = t => { step(t); cam.position.set(...M.cam(t)); cam.lookAt(0, 0, 0); r.render(scene, cam); };
+  if (still) { draw(0); draw(0); still(); }
   const m = await S.measure(draw, S.fence(gpu ? r.backend.device : null, gpu ? null : r.getContext()), t00);
   document.body.append(r.domElement); await new Promise(f => setTimeout(f, 50)); draw(1);
   window.RESULT = { engine, mode, model: M.name, ...m, meshes: items.length };

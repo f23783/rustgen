@@ -1,0 +1,256 @@
+mod cast;
+mod sampling;
+
+use crate::{
+    Buffers, DRAW_SIZE, Frame, Pipelines, SceneCache,
+    buffers::{Batches, Upload, create_buffer, grow},
+    bundle::{self, Command},
+    cache::Changes,
+    dispatch_size,
+    pipeline::{bind_cull, buffer},
+};
+use cast::{CastPipelines, Casters};
+pub use sampling::Sampling;
+use ucgen_core::Scene;
+use wgpu as gpu;
+
+struct Recording {
+    cull: gpu::BindGroup,
+    bundle: Option<gpu::RenderBundle>,
+}
+
+pub struct Shadows {
+    pub sampling: Sampling,
+    casters: Casters,
+    pipelines: CastPipelines,
+    cull: gpu::ComputePipeline,
+    batches: Batches,
+    frames: gpu::Buffer,
+    stride: u64,
+    resources: Vec<gpu::Buffer>,
+    commands: Vec<Command>,
+    recordings: Vec<Recording>,
+    instances: u32,
+}
+
+impl Shadows {
+    pub fn new(device: &gpu::Device) -> Self {
+        let stride = (size_of::<Frame>() as u64).next_multiple_of(u64::from(
+            device.limits().min_uniform_buffer_offset_alignment,
+        ));
+        Self {
+            sampling: Sampling::new(device),
+            casters: Casters::new(),
+            pipelines: CastPipelines::new(device),
+            cull: crate::pipeline::cull_pipeline(device, "cull_shadow"),
+            batches: Batches::new(device),
+            frames: create_buffer(
+                device,
+                "shadow cameras",
+                stride as usize,
+                gpu::BufferUsages::UNIFORM,
+            ),
+            stride,
+            resources: vec![],
+            commands: vec![],
+            recordings: vec![],
+            instances: 0,
+        }
+    }
+
+    pub fn draws(&self) -> u32 {
+        self.commands.len() as u32
+    }
+
+    pub fn sync(
+        &mut self,
+        scene: &Scene,
+        changes: &Changes,
+        cache: &mut SceneCache,
+        b: &Buffers,
+        p: &Pipelines,
+        upload: &mut Upload<'_>,
+    ) {
+        let initial = self.sampling.targets.is_empty();
+        if initial || changes.lights {
+            self.sampling.sync(&scene.lights, upload);
+        }
+        let views = self.sampling.targets.len() as u32;
+        let resized = self.recordings.len() != views as usize;
+        let (dirty, regroup) = if initial || changes.structure {
+            (true, true)
+        } else if changes.materials {
+            self.casters
+                .update_materials(scene, cache, upload.device, &p.maps)
+        } else {
+            (false, false)
+        };
+        if regroup {
+            self.casters.group(scene, cache, upload.device, &p.maps);
+            self.batches.update(&self.casters.layout, views, upload);
+        } else if resized {
+            self.batches
+                .reserve(upload.device, &self.casters.layout, views);
+        }
+        if dirty || changes.world {
+            for t in &mut self.sampling.targets {
+                t.dirty = true;
+            }
+        }
+        if resized || regroup || changes.refresh {
+            grow(
+                upload.device,
+                &mut self.frames,
+                self.stride * u64::from(views),
+            );
+            self.record(upload.device, cache, b, p);
+        }
+    }
+
+    fn offsets(&self, v: u32) -> (u32, u32) {
+        (v * self.draws(), v * self.instances)
+    }
+
+    fn record(&mut self, device: &gpu::Device, cache: &SceneCache, b: &Buffers, p: &Pipelines) {
+        let commands = self
+            .pipelines
+            .commands(device, &p.maps, &self.casters, cache);
+        let batches = &self.batches;
+        let mut resources = vec![
+            self.frames.clone(),
+            b.worlds.clone(),
+            b.meshes.clone(),
+            b.geometries.clone(),
+            b.materials.clone(),
+            b.vertices.clone(),
+            b.indices.clone(),
+            batches.node_batch.clone(),
+            batches.batch_base.clone(),
+            batches.visible.clone(),
+            batches.indirect.clone(),
+        ];
+        if commands.iter().any(|cmd| cmd.ext) {
+            resources.push(b.ext.clone().unwrap());
+        }
+        let views = self.sampling.targets.len();
+        let instances = self.casters.layout.instances;
+        if self.resources == resources
+            && self.commands == commands
+            && self.recordings.len() == views
+            && self.instances == instances
+        {
+            return;
+        }
+        self.resources = resources;
+        self.commands = commands;
+        self.instances = instances;
+        self.recordings.clear();
+        for v in 0..views {
+            let frame = || {
+                gpu::BindingResource::Buffer(gpu::BufferBinding {
+                    buffer: &self.frames,
+                    offset: v as u64 * self.stride,
+                    size: gpu::BufferSize::new(size_of::<Frame>() as u64),
+                })
+            };
+            let cull = bind_cull(device, &self.cull, b, batches, frame());
+            let bundle = (!self.commands.is_empty()).then(|| {
+                let bind = device.create_bind_group(&gpu::BindGroupDescriptor {
+                    label: Some("cast"),
+                    layout: &self.pipelines.layout,
+                    entries: &[
+                        gpu::BindGroupEntry {
+                            binding: 0,
+                            resource: frame(),
+                        },
+                        buffer(1, &b.worlds),
+                        buffer(2, &b.meshes),
+                        buffer(3, &b.materials),
+                    ],
+                });
+                bundle::record(
+                    device,
+                    b,
+                    &bind,
+                    &self.commands,
+                    batches,
+                    self.offsets(v as u32),
+                    None,
+                )
+            });
+            self.recordings.push(Recording { cull, bundle });
+        }
+    }
+
+    pub fn render(
+        &mut self,
+        scene: &Scene,
+        encoder: &mut gpu::CommandEncoder,
+        upload: &mut Upload<'_>,
+    ) -> u32 {
+        let mut updated = 0;
+        let draws = self.draws();
+        let bytes = u64::from(draws) * DRAW_SIZE;
+        let (x, y) = dispatch_size(scene.len() as u32);
+        for (v, (target, record)) in self
+            .sampling
+            .targets
+            .iter_mut()
+            .zip(&self.recordings)
+            .enumerate()
+        {
+            if !target.dirty {
+                continue;
+            }
+            target.dirty = false;
+            updated += 1;
+            let v = v as u32;
+            let camera = target.camera;
+            let frame = Frame {
+                view: camera.view.to_cols_array_2d(),
+                projection: camera.projection.to_cols_array_2d(),
+                planes: camera.frustum.0.map(|p| p.to_array()),
+                nodes: scene.len() as u32,
+                // Element offsets for cull_shadow. Storage bindings start at zero.
+                light_count: v * draws,
+                encode_srgb: v * self.instances,
+                material_count: scene.materials().len() as u32,
+            };
+            upload.write(&self.frames, self.stride * u64::from(v), &[frame]);
+            if bytes != 0 {
+                encoder.copy_buffer_to_buffer(
+                    &self.batches.reset,
+                    0,
+                    &self.batches.indirect,
+                    u64::from(v) * bytes,
+                    bytes,
+                );
+            }
+            if x != 0 {
+                let mut pass = encoder.begin_compute_pass(&gpu::ComputePassDescriptor::default());
+                pass.set_pipeline(&self.cull);
+                pass.set_bind_group(0, &record.cull, &[]);
+                pass.dispatch_workgroups(x, y, 1);
+            }
+            let mut pass = encoder.begin_render_pass(&gpu::RenderPassDescriptor {
+                label: Some("shadow"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(gpu::RenderPassDepthStencilAttachment {
+                    view: &target.depth,
+                    depth_ops: Some(gpu::Operations {
+                        load: gpu::LoadOp::Clear(1.),
+                        store: gpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            let size = target.size as f32;
+            pass.set_viewport(0., 0., size, size, 0., 1.);
+            if let Some(bundle) = &record.bundle {
+                pass.execute_bundles([bundle]);
+            }
+        }
+        updated
+    }
+}

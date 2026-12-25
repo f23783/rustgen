@@ -18,3 +18,9 @@ Opak çizimler `RenderBundle`'a bir kez kaydedilir; kare başına CPU maliyeti g
 
 ## Sınırlar
 README'deki listeye bak. GPU atomikleri çizim sırasını sabitlemez: tam çakışan opak yüzeyler titreyebilir.
+
+## Gölge
+- Gölge haritası, ikinci bir kamera gibi aynı yoldan geçer: GPU'da ayıklama → dolaylı çizim → kayıtlı `RenderBundle`. Gruplama anahtarı yalnız (yüz, maske dokusu, geometri); renkler gölgeyi bölmez.
+- Bütün görünümler tek dizin tamponunu dilimlerle paylaşır (`LeanAlgo/Shadow.lean`: dilimler ayrık, yazmalar tampon içinde, ayıklama maliyeti = kirli görünüm × düğüm).
+- Harita yalnız dünya, yapı, gölgeyi etkileyen malzeme ya da ışık matrisi değişince yeniden çizilir. Bir tek düğümün oynaması bütün görünümleri kirletir.
+- Yönlü ışıklar `texture_depth_2d_array`, nokta ışıkları `texture_depth_cube_array`.

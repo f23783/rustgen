@@ -1,4 +1,4 @@
-// Kullanım: node run.mjs '<engine>:<mode>:<n | @model>' ... [--shot=dizin]. Tek tarayıcı, ölçümler sırayla (GPU paylaşılırsa sayı bozulur).
+// Kullanım: node run.mjs '<engine>:<mode>:<n | @model>[:gunes|nokta|ikisi[-tek]]' ... [--shot=dizin] [--hizli: yalnız görüntü, süreler güvenilmez]. Tek tarayıcı, ölçümler sırayla (GPU paylaşılırsa sayı bozulur).
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { spawn } from 'node:child_process';
 const root = import.meta.dirname, args = process.argv.slice(2), shot = args.find(a => a.startsWith('--shot='))?.slice(7), jobs = args.filter(a => !a.startsWith('--'));
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
@@ -18,11 +18,11 @@ try {
   const ev = async e => (await cdp('Runtime.evaluate', { expression: e, awaitPromise: true, returnByValue: true }))?.result?.value;
   console.error('GPU:', await ev(`(async()=>{const a=await navigator.gpu?.requestAdapter();const g=document.createElement('canvas').getContext('webgl2');const x=g?.getExtension('WEBGL_debug_renderer_info');return JSON.stringify({webgpu:a?.info?.vendor+' '+a?.info?.architecture+' '+a?.info?.description,features:a?[...a.features].filter(f=>/indirect|subgroup|timestamp/.test(f)):0,webgl:g?.getParameter(x.UNMASKED_RENDERER_WEBGL)})})()`));
   for (const j of jobs) {
-    const [engine, mode, n] = j.split(':'), model = n.startsWith('@') ? n.slice(1) : null, page = (model ? 'model-' : '') + (engine.startsWith('ucgen') ? 'ucgen.html' : 'three.html');
-    await cdp('Page.navigate', { url: `http://127.0.0.1:${port}/${page}?engine=${engine}&mode=${mode}&${model ? 'model=' + model : 'n=' + n}` });
+    const [engine, mode, n, shadow = ''] = j.split(':'), model = n.startsWith('@') ? n.slice(1) : null, page = (model ? 'model-' : '') + (engine.startsWith('ucgen') ? 'ucgen.html' : 'three.html');
+    await cdp('Page.navigate', { url: `http://127.0.0.1:${port}/${page}?engine=${engine}&mode=${mode}&${model ? 'model=' + model : 'n=' + n}${shadow && '&shadow=' + shadow}${args.includes('--hizli') ? '&hizli' : ''}` });
     let r; for (let i = 0; i < 240 && !r; i++) { await sleep(250); r = await ev('window.RESULT && JSON.stringify(window.RESULT)'); }
-    console.log(r ?? JSON.stringify({ engine, mode, n, error: 'zaman aşımı 60 sn' }));
-    if (shot) { const p = await cdp('Page.captureScreenshot', { format: 'png' }); fs.mkdirSync(shot, { recursive: true }); fs.writeFileSync(path.join(shot, `${engine}-${mode}-${n.replace('@', '')}.png`), Buffer.from(p.data, 'base64')); }
+    console.log(r ? (shadow ? r.replace('{', `{"shadow":"${shadow}",`) : r) : JSON.stringify({ engine, mode, n, shadow, error: 'zaman aşımı 60 sn' }));
+    if (shot) { const p = await cdp('Page.captureScreenshot', { format: 'png' }); fs.mkdirSync(shot, { recursive: true }); fs.writeFileSync(path.join(shot, `${engine}-${mode}-${n.replace('@', '')}${shadow && '-' + shadow}.png`), Buffer.from(p.data, 'base64')); }
   }
   end(0);
 } catch (e) { console.error(e); end(1); }

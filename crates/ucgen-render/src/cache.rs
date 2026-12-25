@@ -8,6 +8,15 @@ use ucgen_core::{Alpha, Light, Scene, Vertex, VertexExt, World};
 use wgpu::util::DrawIndexedIndirectArgs as Draw;
 
 #[derive(Default)]
+pub struct Changes {
+    pub structure: bool,
+    pub world: bool,
+    pub materials: bool,
+    pub lights: bool,
+    pub refresh: bool,
+}
+
+#[derive(Default)]
 pub struct SceneCache {
     pub layout: Layout,
     identity: Option<(usize, usize)>,
@@ -24,6 +33,7 @@ pub struct SceneCache {
     pub textures: Textures,
     pub geometry_draws: Vec<Draw>,
     spheres: Vec<[f32; 4]>,
+    pub has_shadows: bool,
     lights: Vec<Light>,
     packed_lights: Vec<GpuLight>,
 }
@@ -155,7 +165,7 @@ impl SceneCache {
         b: &mut Buffers,
         layout: &wgpu::BindGroupLayout,
         upload: &mut Upload<'_>,
-    ) -> bool {
+    ) -> Changes {
         // Geometry storage is independent of node storage (which can reallocate on add).
         let identity = (
             scene as *const Scene as usize,
@@ -171,6 +181,9 @@ impl SceneCache {
         });
         self.identity = Some(identity);
         let changed = fresh || self.structure_version != scene.structure_version();
+        let world = self.world_version != scene.world_version();
+        let materials = fresh || self.material_version != scene.material_version();
+        let lights = scene.lights != self.lights;
         let mut regroup = changed;
         let mut membership = changed;
         let mut record = false;
@@ -204,7 +217,7 @@ impl SceneCache {
             }
         }
         self.world_version = scene.world_version();
-        if fresh || self.material_version != scene.material_version() {
+        if materials {
             let (classes_changed, blend_changed) = self.materials(scene, b, layout, upload);
             regroup |= classes_changed;
             membership |= blend_changed;
@@ -223,23 +236,22 @@ impl SceneCache {
                 self.layout
                     .group(scene.mesh_refs(), &self.keys, &self.geometry_draws, false);
             }
-            upload.replace(&mut b.node_batch, &self.layout.node_batch);
-            upload.replace(&mut b.batch_base, &self.layout.bases);
-            upload.replace(&mut b.reset, &self.layout.draws);
-            upload.rebind |= grow(
-                upload.device,
-                &mut b.indirect,
-                self.layout.draws.len() as u64 * size_of::<Draw>() as u64,
-            );
-            upload.rebind |= grow(upload.device, &mut b.visible, scene.len() as u64 * 4);
+            upload.rebind |= b.batches.update(&self.layout, 1, upload);
         }
-        if scene.lights != self.lights {
+        if lights {
+            self.has_shadows = scene.lights.iter().any(|l| l.shadow().is_some());
             self.lights.clone_from(&scene.lights);
             self.packed_lights.clear();
             self.packed_lights
                 .extend(scene.lights.iter().map(GpuLight::from));
             upload.replace(&mut b.lights, &self.packed_lights);
         }
-        record || regroup || upload.rebind
+        Changes {
+            structure: changed,
+            world,
+            materials,
+            lights,
+            refresh: record || regroup || upload.rebind,
+        }
     }
 }

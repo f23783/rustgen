@@ -1,16 +1,27 @@
-use crate::{buffers::Buffers, layout::Variant, textures};
+use crate::{
+    buffers::{Batches, Buffers},
+    layout::Variant,
+    shadow::Sampling,
+    textures,
+};
 use std::collections::HashMap;
 use ucgen_core::{Vertex, VertexExt};
 use wgpu::{self as gpu, ShaderStages as Stage, util::DeviceExt};
 
 pub struct Pipelines {
     pub cull: gpu::ComputePipeline,
+    pub maps: gpu::BindGroupLayout,
+    pub plain: DrawPipelines,
+    pub shadowed: Option<DrawPipelines>,
+    dfg: gpu::TextureView,
+    sampler: gpu::Sampler,
+}
+
+pub struct DrawPipelines {
     pub draw: HashMap<(Variant, bool, gpu::TextureFormat), gpu::RenderPipeline>,
     pub maps: gpu::BindGroupLayout,
     shader: gpu::ShaderModule,
     draw_layout: gpu::BindGroupLayout,
-    dfg: gpu::TextureView,
-    sampler: gpu::Sampler,
 }
 
 pub struct Bindings {
@@ -18,7 +29,7 @@ pub struct Bindings {
     pub draw: gpu::BindGroup,
 }
 
-fn draw_layout(device: &gpu::Device) -> gpu::BindGroupLayout {
+fn draw_layout(device: &gpu::Device, shadows: bool) -> gpu::BindGroupLayout {
     let entry = |binding, visibility, ty| gpu::BindGroupLayoutEntry {
         binding,
         visibility,
@@ -31,67 +42,83 @@ fn draw_layout(device: &gpu::Device) -> gpu::BindGroupLayout {
         min_binding_size: None,
     };
     let storage = buffer(gpu::BufferBindingType::Storage { read_only: true });
+    let depth = |dimension| gpu::BindingType::Texture {
+        sample_type: gpu::TextureSampleType::Depth,
+        view_dimension: dimension,
+        multisampled: false,
+    };
+    let entries = [
+        entry(
+            0,
+            Stage::VERTEX_FRAGMENT,
+            buffer(gpu::BufferBindingType::Uniform),
+        ),
+        entry(1, Stage::VERTEX, storage),
+        entry(2, Stage::VERTEX, storage),
+        entry(3, Stage::FRAGMENT, storage),
+        entry(4, Stage::FRAGMENT, storage),
+        entry(
+            5,
+            Stage::FRAGMENT,
+            gpu::BindingType::Texture {
+                sample_type: gpu::TextureSampleType::Float { filterable: true },
+                view_dimension: gpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+        ),
+        entry(
+            6,
+            Stage::FRAGMENT,
+            gpu::BindingType::Sampler(gpu::SamplerBindingType::Filtering),
+        ),
+        entry(7, Stage::FRAGMENT, storage),
+        entry(
+            8,
+            Stage::FRAGMENT,
+            depth(gpu::TextureViewDimension::D2Array),
+        ),
+        entry(
+            9,
+            Stage::FRAGMENT,
+            depth(gpu::TextureViewDimension::CubeArray),
+        ),
+        entry(
+            10,
+            Stage::FRAGMENT,
+            gpu::BindingType::Sampler(gpu::SamplerBindingType::Comparison),
+        ),
+    ];
     device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
         label: Some("draw"),
-        entries: &[
-            entry(
-                0,
-                Stage::VERTEX_FRAGMENT,
-                buffer(gpu::BufferBindingType::Uniform),
-            ),
-            entry(1, Stage::VERTEX, storage),
-            entry(2, Stage::VERTEX, storage),
-            entry(3, Stage::FRAGMENT, storage),
-            entry(4, Stage::FRAGMENT, storage),
-            entry(
-                5,
-                Stage::FRAGMENT,
-                gpu::BindingType::Texture {
-                    sample_type: gpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: gpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-            ),
-            entry(
-                6,
-                Stage::FRAGMENT,
-                gpu::BindingType::Sampler(gpu::SamplerBindingType::Filtering),
-            ),
-        ],
+        entries: if shadows { &entries } else { &entries[..7] },
+    })
+}
+
+pub fn cull_pipeline(device: &gpu::Device, entry: &str) -> gpu::ComputePipeline {
+    let cull_shader = device.create_shader_module(gpu::ShaderModuleDescriptor {
+        label: Some("cull"),
+        source: gpu::ShaderSource::Wgsl(
+            concat!(
+                include_str!("shaders/common.wgsl"),
+                include_str!("shaders/cull.wgsl")
+            )
+            .into(),
+        ),
+    });
+
+    device.create_compute_pipeline(&gpu::ComputePipelineDescriptor {
+        label: Some(entry),
+        layout: None,
+        module: &cull_shader,
+        entry_point: Some(entry),
+        compilation_options: Default::default(),
+        cache: None,
     })
 }
 
 impl Pipelines {
     pub fn new(device: &gpu::Device, queue: &gpu::Queue) -> Self {
-        let cull_shader = device.create_shader_module(gpu::ShaderModuleDescriptor {
-            label: Some("cull"),
-            source: gpu::ShaderSource::Wgsl(
-                concat!(
-                    include_str!("shaders/common.wgsl"),
-                    include_str!("shaders/cull.wgsl")
-                )
-                .into(),
-            ),
-        });
-        let cull = device.create_compute_pipeline(&gpu::ComputePipelineDescriptor {
-            label: Some("cull"),
-            layout: None,
-            module: &cull_shader,
-            entry_point: Some("cull"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        let shader = device.create_shader_module(gpu::ShaderModuleDescriptor {
-            label: Some("draw"),
-            source: gpu::ShaderSource::Wgsl(
-                concat!(
-                    include_str!("shaders/common.wgsl"),
-                    include_str!("shaders/draw.wgsl")
-                )
-                .into(),
-            ),
-        });
-        let draw_layout = draw_layout(device);
+        let maps = textures::layout(device);
         // Exact RG16F texels from three.js r188 nodes/functions/BSDF/DFGLUT.js.
         let dfg = device
             .create_texture_with_data(
@@ -121,13 +148,108 @@ impl Pipelines {
             ..Default::default()
         });
         Self {
-            cull,
-            draw: HashMap::new(),
-            maps: textures::layout(device),
-            shader,
-            draw_layout,
+            cull: cull_pipeline(device, "cull"),
+            plain: DrawPipelines::new(device, &maps, false),
+            shadowed: None,
+            maps,
             dfg,
             sampler,
+        }
+    }
+
+    pub fn bind(&self, device: &gpu::Device, b: &Buffers, sampling: Option<&Sampling>) -> Bindings {
+        let cull = bind_cull(
+            device,
+            &self.cull,
+            b,
+            &b.batches,
+            b.frame.as_entire_binding(),
+        );
+        let mut entries = vec![
+            buffer(0, &b.frame),
+            buffer(1, &b.worlds),
+            buffer(2, &b.meshes),
+            buffer(3, &b.materials),
+            buffer(4, &b.lights),
+            gpu::BindGroupEntry {
+                binding: 5,
+                resource: gpu::BindingResource::TextureView(&self.dfg),
+            },
+            gpu::BindGroupEntry {
+                binding: 6,
+                resource: gpu::BindingResource::Sampler(&self.sampler),
+            },
+        ];
+        let pipelines = if let Some(s) = sampling {
+            entries.extend(s.entries());
+            self.shadowed.as_ref().unwrap()
+        } else {
+            &self.plain
+        };
+        let draw = device.create_bind_group(&gpu::BindGroupDescriptor {
+            label: Some("draw"),
+            layout: &pipelines.draw_layout,
+            entries: &entries,
+        });
+        Bindings { cull, draw }
+    }
+}
+
+pub fn buffer(binding: u32, b: &gpu::Buffer) -> gpu::BindGroupEntry<'_> {
+    gpu::BindGroupEntry {
+        binding,
+        resource: b.as_entire_binding(),
+    }
+}
+
+pub fn bind_cull(
+    device: &gpu::Device,
+    pipeline: &gpu::ComputePipeline,
+    b: &Buffers,
+    batches: &Batches,
+    frame: gpu::BindingResource<'_>,
+) -> gpu::BindGroup {
+    device.create_bind_group(&gpu::BindGroupDescriptor {
+        label: Some("cull"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            gpu::BindGroupEntry {
+                binding: 0,
+                resource: frame,
+            },
+            buffer(1, &b.worlds),
+            buffer(2, &b.meshes),
+            buffer(3, &b.geometries),
+            buffer(4, &batches.node_batch),
+            buffer(5, &batches.batch_base),
+            buffer(6, &batches.indirect),
+            buffer(7, &batches.visible),
+        ],
+    })
+}
+
+impl DrawPipelines {
+    pub fn new(device: &gpu::Device, maps: &gpu::BindGroupLayout, shadows: bool) -> Self {
+        let source = concat!(
+            include_str!("shaders/common.wgsl"),
+            include_str!("shaders/draw.wgsl")
+        );
+        // WGSL has no conditional struct members. Enable the marked lines only
+        // for receivers, keeping the original vertex interface in plain scenes.
+        let source = if shadows {
+            (source.replace("// @shadow ", "") + include_str!("shaders/receive.wgsl")).into()
+        } else {
+            source.into()
+        };
+        let shader = device.create_shader_module(gpu::ShaderModuleDescriptor {
+            label: Some("draw"),
+            source: gpu::ShaderSource::Wgsl(source),
+        });
+        Self {
+            draw: HashMap::new(),
+            maps: maps.clone(),
+            shader,
+            draw_layout: draw_layout(device, shadows),
         }
     }
 
@@ -242,48 +364,5 @@ impl Pipelines {
             cache: None,
         });
         self.draw.insert(key, pipeline);
-    }
-
-    pub fn bind(&self, device: &gpu::Device, b: &Buffers) -> Bindings {
-        fn buffer(binding: u32, b: &gpu::Buffer) -> gpu::BindGroupEntry<'_> {
-            gpu::BindGroupEntry {
-                binding,
-                resource: b.as_entire_binding(),
-            }
-        }
-        let cull = device.create_bind_group(&gpu::BindGroupDescriptor {
-            label: Some("cull"),
-            layout: &self.cull.get_bind_group_layout(0),
-            entries: &[
-                buffer(0, &b.frame),
-                buffer(1, &b.worlds),
-                buffer(2, &b.meshes),
-                buffer(3, &b.geometries),
-                buffer(4, &b.node_batch),
-                buffer(5, &b.batch_base),
-                buffer(6, &b.indirect),
-                buffer(7, &b.visible),
-            ],
-        });
-        let draw = device.create_bind_group(&gpu::BindGroupDescriptor {
-            label: Some("draw"),
-            layout: &self.draw_layout,
-            entries: &[
-                buffer(0, &b.frame),
-                buffer(1, &b.worlds),
-                buffer(2, &b.meshes),
-                buffer(3, &b.materials),
-                buffer(4, &b.lights),
-                gpu::BindGroupEntry {
-                    binding: 5,
-                    resource: gpu::BindingResource::TextureView(&self.dfg),
-                },
-                gpu::BindGroupEntry {
-                    binding: 6,
-                    resource: gpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        });
-        Bindings { cull, draw }
     }
 }

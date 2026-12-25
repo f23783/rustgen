@@ -24,11 +24,31 @@ export const fence = (dev, gl) => dev ? () => dev.queue.onSubmittedWorkDone() : 
 export async function measure(draw, done, t00) {
   draw(0); await done(); const first = performance.now() - t00;
   let k = 1; const run = async (ms, min, rec) => { const fly = [], t0 = performance.now(); let c = 0; while (performance.now() - t0 < ms || c < min) { const a = performance.now(); draw(k++ / 60); rec?.push(performance.now() - a); c++; fly.push(done()); if (fly.length >= 2) await fly.shift(); await tick(); } await Promise.all(fly); return (performance.now() - t0) / c; };
-  await run(1200, 8); const cpu = [], frame = await run(2500, 12, cpu); cpu.sort((a, b) => a - b);
+  const quick = new URLSearchParams(location.search).has('hizli');   // yalnız görüntü için
+  await run(quick ? 100 : 1200, 8); const cpu = [], frame = await run(quick ? 100 : 2500, 12, cpu); cpu.sort((a, b) => a - b);
   draw(1); await done(); const r = x => +x.toFixed(3);
   return { cpu: r(cpu[cpu.length >> 1]), cpu95: r(cpu[Math.floor(cpu.length * .95)]), frame: r(frame), fps: r(1000 / frame), samples: cpu.length, first: r(first) };
 }
 // Model sahneleri: ışık, kamera ve dönüş iki motorda aynı formülden gelir. side: kameranın gezdiği uzay.
-export const MODEL = q => { const name = q.get('model'), k = +(name.match(/\d+$/)?.[0] ?? 0); return k ? { name, side: Math.cbrt(k) * 3, ambient: .4, sun: 2.5 } : { name, side: 0, ambient: 1, sun: 2 }; };
-export const modelCam = (t, side) => side ? cameraAt(t, side) : [Math.sin(t * .5) * 3, 1, 11.5];
+const orbit = t => [Math.sin(t * .5) * 3, 1, 11.5];
+export const MODEL = q => {
+  const name = q.get('model'), k = +(name.match(/\d+$/)?.[0] ?? 0), side = Math.cbrt(k) * 3;
+  if (k) return { name, side, ambient: .4, sun: 2.5, reach: side * .87, cam: t => cameraAt(t, side) };
+  return name === 'golge' ? { name, side: 0, ambient: .35, sun: 2.2, reach: 9, cam: t => [Math.sin(t * .5) * 6, 5, 10] } : { name, side: 0, ambient: 1, sun: 2, reach: 8, cam: orbit };
+};
 export const spin = (i, t) => t * (.5 + (i % 7) / 7);
+// Gölge: 'gunes' | 'nokta' | 'ikisi'; '-tek' eki three.js'te haritayı bir kez çizdirir (durağan sahnede uzman ayarı).
+// sun: [harita, bias, normalBias, radius, küre yarıçapı]; point: [x, y, z, şiddet, menzil, harita, bias, normalBias, radius, yakın]
+export function SHADOW(q, reach) {
+  const kind = q.get('shadow') ?? '', small = reach < 10; if (!kind) return null;
+  return { once: kind.endsWith('-tek'),
+    sun: kind.startsWith('nokta') ? null : [2048, -.0005, .02, 1.5, reach],
+    point: kind.startsWith('gunes') ? null : small ? [1.5, 3.2, 1, 40, 14, 1024, -.001, .02, 2, .1] : [0, 0, 0, reach * reach * .4, reach, 1024, -.001, .02, 2, .1] };
+}
+export function threeShadow(T, r, scene, sun, meshes, cfg) {
+  if (!cfg) return; r.shadowMap.enabled = true; for (const m of meshes) m.castShadow = m.receiveShadow = true; const lights = [];
+  const set = (l, [map, bias, nb, rad]) => { l.castShadow = true; l.shadow.mapSize.set(map, map); Object.assign(l.shadow, { bias, normalBias: nb, radius: rad }); lights.push(l); };
+  if (cfg.sun) { const R = cfg.sun[4], c = sun.shadow.camera; sun.position.set(3, 5, 2).normalize().multiplyScalar(2 * R); Object.assign(c, { left: -R, right: R, top: R, bottom: -R, near: R, far: 3 * R }); c.updateProjectionMatrix(); set(sun, cfg.sun); }
+  if (cfg.point) { const [x, y, z, i, d, ...rest] = cfg.point, l = new T.PointLight(0xffffff, i, d); l.position.set(x, y, z); l.shadow.camera.near = rest[4]; l.shadow.camera.far = d; l.shadow.camera.updateProjectionMatrix(); set(l, rest); scene.add(l); }
+  if (cfg.once) return () => { for (const l of lights) l.shadow.autoUpdate = false; };
+}

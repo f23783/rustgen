@@ -1,4 +1,4 @@
-use ucgen_core::{Alpha, Material, MeshRef, NONE, Shading, Side};
+use ucgen_core::{Alpha, CAST, Material, MeshRef, NONE, Shading, Side};
 use wgpu::util::DrawIndexedIndirectArgs as Draw;
 
 pub const BLEND: usize = 1 << (usize::BITS - 1);
@@ -41,6 +41,8 @@ pub struct Class {
 
 #[derive(Default)]
 pub struct Layout {
+    pub instances: u32,
+    pub caster_materials: Option<Vec<bool>>,
     pub node_batch: Vec<u32>,
     pub bases: Vec<u32>,
     pub variants: Vec<usize>,
@@ -51,6 +53,13 @@ pub struct Layout {
 }
 
 impl Layout {
+    pub fn shadows() -> Self {
+        Self {
+            caster_materials: Some(Vec::new()),
+            ..Self::default()
+        }
+    }
+
     pub fn rebuild(&mut self, meshes: &[MeshRef], variants: &[usize], geometry_draws: &[Draw]) {
         self.group(meshes, variants, geometry_draws, true);
     }
@@ -86,10 +95,21 @@ impl Layout {
             self.transparent.clear();
         }
 
+        if let Some(used) = &mut self.caster_materials {
+            used.clear();
+            used.resize(variants.len(), false);
+        }
         for (slot, mesh) in meshes.iter().enumerate() {
             if mesh.geometry == NONE || mesh.visible == 0 {
                 self.node_batch.push(NONE);
                 continue;
+            }
+            if let Some(used) = &mut self.caster_materials {
+                if mesh.flags & CAST == 0 {
+                    self.node_batch.push(NONE);
+                    continue;
+                }
+                used[mesh.material as usize] = true;
             }
             let geometry = mesh.geometry as usize;
             let variant = variants[mesh.material as usize];
@@ -135,6 +155,7 @@ impl Layout {
             *count = next;
             next += size;
         }
+        self.instances = next;
     }
 }
 

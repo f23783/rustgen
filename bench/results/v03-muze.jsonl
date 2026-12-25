@@ -1,0 +1,9 @@
+{"shadow":"gunes","engine":"ucgen","mode":"dynamic","model":"muze-2000","cpu":0.21,"cpu95":0.375,"frame":2.546,"fps":392.792,"samples":984,"first":508.055,"draws":2000,"shadowViews":1,"shadowDraws":2000,"uploaded":96240,"visible":854,"warnings":[]}
+{"shadow":"gunes","engine":"webgl-nosort-batched","mode":"dynamic","model":"muze-2000","cpu":0.68,"cpu95":1.07,"frame":1.167,"fps":857.077,"samples":2144,"first":553.455,"meshes":2000}
+{"shadow":"gunes","engine":"webgpu-batched","mode":"dynamic","model":"muze-2000","cpu":0.82,"cpu95":1.395,"frame":1.535,"fps":651.556,"samples":1630,"first":538.39,"meshes":2000}
+{"shadow":"gunes","engine":"webgl","mode":"dynamic","model":"muze-2000","cpu":8.4,"cpu95":9.29,"frame":8.797,"fps":113.678,"samples":285,"first":608.01,"meshes":2000}
+{"shadow":"gunes","engine":"webgpu","mode":"dynamic","model":"muze-2000","cpu":24.1,"cpu95":25.3,"frame":24.857,"fps":40.23,"samples":101,"first":588.245,"meshes":2000}
+{"shadow":"nokta","engine":"ucgen","mode":"dynamic","model":"muze-2000","cpu":0.23,"cpu95":0.28,"frame":3.818,"fps":261.914,"samples":657,"first":458.04,"draws":2000,"shadowViews":6,"shadowDraws":2000,"uploaded":97440,"visible":854,"warnings":[]}
+{"shadow":"nokta","engine":"webgl-nosort-batched","mode":"dynamic","model":"muze-2000","cpu":1.345,"cpu95":1.56,"frame":1.634,"fps":612.01,"samples":1531,"first":548.645,"meshes":2000}
+{"shadow":"gunes","engine":"ucgen","mode":"static","model":"muze-2000","cpu":0.065,"cpu95":0.085,"frame":1.808,"fps":553.07,"samples":1384,"first":383.45,"draws":2000,"shadowViews":0,"shadowDraws":2000,"uploaded":0,"visible":853,"warnings":[]}
+{"engine":"ucgen","mode":"dynamic","model":"muze-2000","cpu":0.12,"cpu95":0.185,"frame":1.883,"fps":530.951,"samples":1330,"first":427.445,"draws":2000,"shadowViews":0,"shadowDraws":0,"uploaded":96000,"visible":854,"warnings":[]}

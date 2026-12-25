@@ -1,7 +1,7 @@
 //! Tarayıcı bağlayıcısı: `bench/web` sayfaları bunu yükler. Sahne verisi JS'ten gelir, böylece three.js ile birebir aynıdır.
 #![cfg(target_arch = "wasm32")]
 use ucgen_core::{
-    Geometry, Light, Material, NodeId, PerspectiveCamera, Scene, Transform,
+    Geometry, Light, Material, NodeId, PerspectiveCamera, Scene, Shadow, Transform,
     glam::{Quat, Vec3},
     material::hex,
 };
@@ -22,6 +22,8 @@ struct Stage {
     scene: Scene,
     camera: PerspectiveCamera,
     draws: u32,
+    shadow_views: u32,
+    shadow_draws: u32,
     uploaded: f64,
 }
 
@@ -88,8 +90,59 @@ impl Stage {
             scene,
             camera,
             draws: 0,
+            shadow_views: 0,
+            shadow_draws: 0,
             uploaded: 0.0,
         })
+    }
+
+    /// `scene.js` içindeki `SHADOW` dizileri; boş dizi o ışığın gölgesini açmaz.
+    fn shadow(&mut self, ids: &[NodeId], sun: &[f32], point: &[f32]) {
+        if let &[map, bias, normal_bias, radius, reach] = sun
+            && let Some(Light::Directional {
+                direction, shadow, ..
+            }) = self.scene.lights.get_mut(1)
+        {
+            *shadow = Some(Shadow {
+                map_size: map as u32,
+                bias,
+                normal_bias,
+                radius,
+                ..Shadow::around(Vec3::ZERO, reach, *direction)
+            });
+        }
+        if let &[
+            x,
+            y,
+            z,
+            intensity,
+            distance,
+            map,
+            bias,
+            normal_bias,
+            radius,
+            near,
+        ] = point
+        {
+            self.scene.lights.push(Light::Point {
+                color: Vec3::ONE,
+                intensity,
+                position: Vec3::new(x, y, z),
+                distance,
+                decay: 2.0,
+                shadow: Some(Shadow {
+                    map_size: map as u32,
+                    bias,
+                    normal_bias,
+                    radius,
+                    near,
+                    ..Shadow::default()
+                }),
+            });
+        }
+        for &id in ids {
+            self.scene.set_shadow(id, true, true).expect("canlı düğüm");
+        }
     }
 
     fn draw(&mut self, eye: Vec3) -> Result<(), JsError> {
@@ -111,6 +164,7 @@ impl Stage {
         );
         self.queue.present(frame);
         (self.draws, self.uploaded) = (s.draw_calls, s.uploaded_bytes as f64);
+        (self.shadow_views, self.shadow_draws) = (s.shadow_views, s.shadow_draws);
         Ok(())
     }
 }
@@ -191,6 +245,17 @@ impl App {
         self.stage.draw(Vec3::new(x, y, z))
     }
 
+    pub fn shadow(&mut self, sun: &[f32], point: &[f32]) {
+        self.stage.shadow(&self.ids, sun, point);
+    }
+    #[wasm_bindgen(getter)]
+    pub fn shadow_views(&self) -> u32 {
+        self.stage.shadow_views
+    }
+    #[wasm_bindgen(getter)]
+    pub fn shadow_draws(&self) -> u32 {
+        self.stage.shadow_draws
+    }
     pub async fn visible(&self) -> u32 {
         self.stage.renderer.read_visible_count().await
     }
@@ -255,6 +320,17 @@ impl Model {
         self.stage.draw(Vec3::new(x, y, z))
     }
 
+    pub fn shadow(&mut self, sun: &[f32], point: &[f32]) {
+        self.stage.shadow(&self.ids, sun, point);
+    }
+    #[wasm_bindgen(getter)]
+    pub fn shadow_views(&self) -> u32 {
+        self.stage.shadow_views
+    }
+    #[wasm_bindgen(getter)]
+    pub fn shadow_draws(&self) -> u32 {
+        self.stage.shadow_draws
+    }
     pub async fn visible(&self) -> u32 {
         self.stage.renderer.read_visible_count().await
     }

@@ -1,12 +1,12 @@
-use crate::{Buffers, DRAW_SIZE, Pipelines, SceneCache};
+use crate::{Buffers, DRAW_SIZE, SceneCache, buffers::Batches, pipeline::DrawPipelines};
 use wgpu as gpu;
 
 #[derive(PartialEq)]
-struct Command {
-    pipeline: gpu::RenderPipeline,
-    maps: Option<gpu::BindGroup>,
-    base: u32,
-    ext: bool,
+pub struct Command {
+    pub pipeline: gpu::RenderPipeline,
+    pub maps: Option<gpu::BindGroup>,
+    pub base: u32,
+    pub ext: bool,
 }
 
 #[derive(Default)]
@@ -28,7 +28,7 @@ impl Opaque {
         &mut self,
         device: &gpu::Device,
         format: gpu::TextureFormat,
-        pipelines: &mut Pipelines,
+        pipelines: &mut DrawPipelines,
         cache: &SceneCache,
         b: &Buffers,
         bind: &gpu::BindGroup,
@@ -61,37 +61,68 @@ impl Opaque {
         }
         self.resources = resources;
         self.commands = commands;
-        let mut encoder =
-            device.create_render_bundle_encoder(&gpu::RenderBundleEncoderDescriptor {
-                label: Some("opaque and mask"),
-                color_formats: &[Some(format)],
-                depth_stencil: Some(gpu::RenderBundleDepthStencil {
-                    format: gpu::TextureFormat::Depth32Float,
-                    depth_read_only: false,
-                    stencil_read_only: true,
-                }),
-                sample_count: 1,
-                multiview: None,
-            });
-        encoder.set_bind_group(0, bind, &[]);
-        encoder.set_vertex_buffer(0, b.vertices.slice(..));
-        encoder.set_index_buffer(b.indices.slice(..), gpu::IndexFormat::Uint32);
-        let mut active = None;
-        for (g, cmd) in self.commands.iter().enumerate() {
-            if active != Some(&cmd.pipeline) {
-                encoder.set_pipeline(&cmd.pipeline);
-                active = Some(&cmd.pipeline);
-                if cmd.ext {
-                    encoder.set_vertex_buffer(2, b.ext.as_ref().unwrap().slice(..));
-                }
-            }
-            if let Some(maps) = &cmd.maps {
-                encoder.set_bind_group(1, maps, &[]);
-            }
-            encoder.set_vertex_buffer(1, b.visible.slice(u64::from(cmd.base) * 4..));
-            encoder.draw_indexed_indirect(&b.indirect, g as u64 * DRAW_SIZE);
-        }
-        self.bundle = Some(encoder.finish(&Default::default()));
+        self.bundle = Some(record(
+            device,
+            b,
+            bind,
+            &self.commands,
+            &b.batches,
+            (0, 0),
+            Some(format),
+        ));
         true
     }
+}
+
+pub fn record(
+    device: &gpu::Device,
+    b: &Buffers,
+    bind: &gpu::BindGroup,
+    commands: &[Command],
+    batches: &Batches,
+    offsets: (u32, u32),
+    format: Option<gpu::TextureFormat>,
+) -> gpu::RenderBundle {
+    let colors = [format];
+    let shadow = format.is_none();
+    let mut encoder = device.create_render_bundle_encoder(&gpu::RenderBundleEncoderDescriptor {
+        label: Some(if shadow { "shadow" } else { "opaque and mask" }),
+        color_formats: if shadow { &[] } else { &colors },
+        depth_stencil: Some(gpu::RenderBundleDepthStencil {
+            format: if shadow {
+                gpu::TextureFormat::Depth24Plus
+            } else {
+                gpu::TextureFormat::Depth32Float
+            },
+            depth_read_only: false,
+            stencil_read_only: true,
+        }),
+        sample_count: 1,
+        multiview: None,
+    });
+    encoder.set_bind_group(0, bind, &[]);
+    encoder.set_vertex_buffer(0, b.vertices.slice(..));
+    encoder.set_index_buffer(b.indices.slice(..), gpu::IndexFormat::Uint32);
+    let mut active = None;
+    for (g, cmd) in commands.iter().enumerate() {
+        if active != Some(&cmd.pipeline) {
+            encoder.set_pipeline(&cmd.pipeline);
+            active = Some(&cmd.pipeline);
+            if cmd.ext {
+                encoder.set_vertex_buffer(2, b.ext.as_ref().unwrap().slice(..));
+            }
+        }
+        if let Some(maps) = &cmd.maps {
+            encoder.set_bind_group(1, maps, &[]);
+        }
+        encoder.set_vertex_buffer(
+            1,
+            batches.visible.slice(u64::from(offsets.1 + cmd.base) * 4..),
+        );
+        encoder.draw_indexed_indirect(
+            &batches.indirect,
+            (u64::from(offsets.0) + g as u64) * DRAW_SIZE,
+        );
+    }
+    encoder.finish(&Default::default())
 }

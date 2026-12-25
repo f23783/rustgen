@@ -32,7 +32,9 @@ try {
     step = t => { if (mode === 'dynamic') for (let i = 0; i < n; i++) put(i, t); };
   }
   const gl = gpu ? null : r.getContext(), dev = gpu ? r.backend.device : null;
+  const still = S.threeShadow(T, r, scene, sun, scene.children.filter(o => o.isMesh), S.SHADOW(q, side * .87));
   const draw = t => { step(t); const p = S.cameraAt(t, side); cam.position.set(...p); cam.lookAt(0, 0, 0); r.render(scene, cam); };
+  if (still) { draw(0); draw(0); still(); }
   const m = await S.measure(draw, S.fence(dev, gl), t00);
   document.body.append(r.domElement); await new Promise(f => setTimeout(f, 50)); draw(1);
   window.RESULT = { engine, mode, n, ...m, adapter: gpu ? dev.adapterInfo?.vendor + ' ' + dev.adapterInfo?.architecture : 'webgl' };

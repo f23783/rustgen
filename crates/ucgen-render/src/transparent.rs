@@ -1,5 +1,6 @@
 use crate::{
     buffers::{Buffers, Upload, vertex_buffer},
+    cache::{Changes, SceneCache},
     layout::Class,
 };
 use glam::{Vec3, Vec4};
@@ -23,6 +24,7 @@ pub struct Run {
 
 #[derive(Default)]
 pub struct Transparent {
+    camera: Option<(ucgen_core::Frustum, Vec4)>,
     items: Vec<Item>,
     ids: Vec<u32>,
     pub runs: Vec<Run>,
@@ -37,18 +39,27 @@ impl Transparent {
         &mut self,
         scene: &Scene,
         camera: &PerspectiveCamera,
-        slots: &[u32],
-        classes: &[Class],
+        cache: &SceneCache,
+        changes: &Changes,
         b: &mut Buffers,
         upload: &mut Upload<'_>,
     ) {
-        self.items.clear();
-        self.runs.clear();
+        let slots = &cache.layout.transparent;
         if slots.is_empty() {
+            self.camera = None;
+            self.items.clear();
+            self.runs.clear();
             return;
         }
         let frustum = camera.frustum();
         let depth = camera.view_projection().row(2);
+        // Matching visibility and sort order also preserve the GPU instance list.
+        if !changes.world && !changes.refresh && self.camera == Some((frustum, depth)) {
+            return;
+        }
+        self.camera = Some((frustum, depth));
+        self.items.clear();
+        self.runs.clear();
         for &slot in slots {
             let mesh = scene.mesh_refs()[slot as usize];
             let [x, y, z] = scene.worlds()[slot as usize].rows.map(Vec4::from_array);
@@ -61,7 +72,7 @@ impl Transparent {
                     z: depth.dot(center.extend(1.)),
                     slot,
                     geometry: mesh.geometry,
-                    class: classes[mesh.material as usize],
+                    class: cache.classes[mesh.material as usize],
                 });
             }
         }

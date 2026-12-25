@@ -424,7 +424,7 @@ impl Scene {
     /// Düğümün gölge düşürmesi ve alması; three.js gibi ikisi de başta kapalıdır ve çocuklara geçmez.
     pub fn set_shadow(&mut self, id: NodeId, cast: bool, receive: bool) -> Result<(), SceneError> {
         let slot = self.slot(id)?;
-        let flags = cast as u32 * CAST | receive as u32 * RECEIVE;
+        let flags = (cast as u32 * CAST) | (receive as u32 * RECEIVE);
         if self.meshes[slot].flags != flags {
             self.meshes[slot].flags = flags;
             self.structure_version += 1;

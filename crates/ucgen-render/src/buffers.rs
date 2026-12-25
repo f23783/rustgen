@@ -72,11 +72,7 @@ pub struct Buffers {
     pub materials: Buffer,
     pub lights: Buffer,
     pub geometries: Buffer,
-    pub node_batch: Buffer,
-    pub batch_base: Buffer,
-    pub indirect: Buffer,
-    pub reset: Buffer,
-    pub visible: Buffer,
+    pub batches: Batches,
     pub vertices: Buffer,
     pub ext: Option<Buffer>,
     pub sorted: Option<Buffer>,
@@ -85,14 +81,7 @@ pub struct Buffers {
 
 impl Buffers {
     pub fn new(device: &Device) -> Self {
-        let create = |name, size: usize, usage| {
-            device.create_buffer(&BufferDescriptor {
-                label: Some(name),
-                size: size as u64,
-                usage: usage | Usage::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
+        let create = |name, size, usage| create_buffer(device, name, size, usage);
         let storage = Usage::STORAGE;
         Self {
             frame: create("frame", size_of::<Frame>(), Usage::UNIFORM),
@@ -101,15 +90,7 @@ impl Buffers {
             materials: create("materials", 32, storage),
             lights: create("lights", size_of::<GpuLight>(), storage),
             geometries: create("geometries", 16, storage),
-            node_batch: create("node_batch", 4, storage),
-            batch_base: create("batch_base", 4, storage),
-            indirect: create(
-                "indirect",
-                size_of::<Draw>(),
-                storage | Usage::INDIRECT | Usage::COPY_SRC,
-            ),
-            reset: create("reset", size_of::<Draw>(), Usage::COPY_SRC),
-            visible: create("visible", 4, storage | Usage::VERTEX),
+            batches: Batches::new(device),
             ext: None,
             sorted: None,
             vertices: create("vertices", size_of::<Vertex>(), Usage::VERTEX),
@@ -152,9 +133,13 @@ pub struct Upload<'a> {
 
 impl Upload<'_> {
     pub fn replace<T: Pod>(&mut self, buffer: &mut Buffer, values: &[T]) {
+        self.rebind |= self.fill(buffer, values);
+    }
+
+    fn fill<T: Pod>(&mut self, buffer: &mut Buffer, values: &[T]) -> bool {
         let grew = grow(self.device, buffer, size_of_val(values) as u64);
-        self.rebind |= grew && buffer.usage().contains(Usage::STORAGE);
         self.write(buffer, 0, values);
+        grew && buffer.usage().contains(Usage::STORAGE)
     }
 
     pub fn write<T: Pod>(&mut self, buffer: &Buffer, offset: u64, values: &[T]) {
@@ -177,4 +162,65 @@ pub fn vertex_buffer<'a>(device: &Device, slot: &'a mut Option<Buffer>, bytes: u
     });
     grow(device, b, bytes);
     b
+}
+
+pub struct Batches {
+    pub node_batch: Buffer,
+    pub batch_base: Buffer,
+    pub indirect: Buffer,
+    pub reset: Buffer,
+    pub visible: Buffer,
+}
+
+pub fn create_buffer(device: &Device, name: &str, size: usize, usage: Usage) -> Buffer {
+    device.create_buffer(&BufferDescriptor {
+        label: Some(name),
+        size: size as u64,
+        usage: usage | Usage::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+impl Batches {
+    pub fn new(device: &Device) -> Self {
+        let create = |name, size, usage| create_buffer(device, name, size, usage);
+        let storage = Usage::STORAGE;
+        Self {
+            node_batch: create("node_batch", 4, storage),
+            batch_base: create("batch_base", 4, storage),
+            indirect: create(
+                "indirect",
+                size_of::<Draw>(),
+                storage | Usage::INDIRECT | Usage::COPY_SRC,
+            ),
+            reset: create("reset", size_of::<Draw>(), Usage::COPY_SRC),
+            visible: create("visible", 4, storage | Usage::VERTEX),
+        }
+    }
+
+    pub fn update(
+        &mut self,
+        layout: &crate::layout::Layout,
+        views: u32,
+        upload: &mut Upload<'_>,
+    ) -> bool {
+        let mut rebind = upload.fill(&mut self.node_batch, &layout.node_batch);
+        rebind |= upload.fill(&mut self.batch_base, &layout.bases);
+        upload.fill(&mut self.reset, &layout.draws);
+        rebind |= self.reserve(upload.device, layout, views);
+        rebind
+    }
+
+    pub fn reserve(&mut self, device: &Device, layout: &crate::layout::Layout, views: u32) -> bool {
+        let indirect = grow(
+            device,
+            &mut self.indirect,
+            u64::from(views) * layout.draws.len() as u64 * crate::DRAW_SIZE,
+        );
+        grow(
+            device,
+            &mut self.visible,
+            u64::from(views) * u64::from(layout.instances) * 4,
+        ) || indirect
+    }
 }

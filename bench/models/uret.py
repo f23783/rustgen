@@ -1,4 +1,4 @@
-"""Deneme modellerini üretir (dış dosya indirmeden): ozellik.glb ve muze-<K>.glb. Kullanım: python3 -I uret.py [K ...]"""
+"""Deneme modellerini üretir (dış dosya indirmeden): ozellik.glb, golge.glb ve muze-<K>.glb. Kullanım: python3 -I uret.py [K ...]"""
 import io, json, struct, sys, math
 from pathlib import Path
 import numpy as np
@@ -92,6 +92,23 @@ def ozellik(path):
     g.j['extensions'] = dict(KHR_lights_punctual=dict(lights=[dict(type='point', color=[1, .8, .6], intensity=30.)])); g.node(translation=[0, 0, 3.5], extensions=dict(KHR_lights_punctual=dict(light=0)))
     g.save(path)
 
+def box(x, y, z):
+    f = [surface(lambda U, V, a=a, s=s: np.roll(np.stack([(U - .5) * s, .5 - V, 0 * U + .5 * s], -1), a, -1), 2, 2) for a in range(3) for s in (1, -1)]
+    k = len(f[0]['p']); g = {q: np.concatenate([h[q] for h in f]) for q in ('p', 'n', 'uv', 't')}; g['p'] = (g['p'] * [x, y, z]).astype('f'); g['i'] = np.concatenate([h['i'] + n * k for n, h in enumerate(f)]); return g
+
+def golge(path):
+    """Zemin, duvar, sütunlar; delikli, saydam, tek ve çift yüzlü düzlemler; normal haritalı ve iç içe düğümler."""
+    g = Glb(); P = lambda **k: dict(pbrMetallicRoughness=dict(dict(metallicFactor=0., roughnessFactor=.7), **k)); T = lambda i, **k: dict(index=i, **k); C = lambda *c: P(baseColorFactor=[*c, 1])
+    base = g.tex(tiles(512, 1, [190, 180, 165], [120, 125, 135])); nm = g.tex(normalmap(noise(512, 3), 6)); yy, xx = np.mgrid[0:256, 0:256] / 256
+    hole = g.tex(np.dstack([tiles(256, 7, [90, 180, 120], [40, 90, 60]), ((np.sin(xx * 25.13) * np.sin(yy * 25.13) * .5 + .5) * 255).astype('uint8')])); up = [-.7071068, 0, 0, .7071068]; h = lambda a: [0, math.sin(a / 2), 0, math.cos(a / 2)]
+    g.node(mesh=g.mesh(quad(8.), g.mat(**P(baseColorTexture=T(base)))), rotation=up); g.node(mesh=g.mesh(quad(8.), g.mat(**C(.55, .5, .6))), translation=[0, 4, -6])
+    col = g.mesh(box(.6, 3, .6), g.mat(**C(.85, .45, .3))); red = g.mat(**C(.8, .3, .25)); [g.node(mesh=col, translation=[x, 1.5, z], rotation=h(x)) for x in (-4.5, -1.5, 4.5) for z in (-3.5, 2.5)]
+    g.node(mesh=g.mesh(ball(.9), g.mat(**dict(C(.6, .65, .8), normalTexture=T(nm)))), translation=[0, 1.2, 0]); g.node(mesh=g.mesh(ball(.7, .5, 3), g.mat(**C(.3, .6, .4))), translation=[3, 2.6, 0], scale=[1, .7, 1.3])
+    g.node(mesh=g.mesh(quad(1.), g.mat(**dict(P(baseColorTexture=T(hole)), alphaMode='MASK', alphaCutoff=.45, doubleSided=True))), translation=[-3, 1.6, .5], rotation=h(.5))
+    g.node(mesh=g.mesh(quad(.8), g.mat(**dict(P(baseColorFactor=[.3, .5, 1, .4]), alphaMode='BLEND', doubleSided=True))), translation=[1.7, 1.2, 2.6], rotation=h(-.4)); g.node(mesh=g.mesh(quad(.7), g.mat(**C(.9, .8, .3))), translation=[-1.2, 3.4, 1.2], rotation=[-.5, 0, 0, .8660254]); g.node(mesh=g.mesh(quad(.7), g.mat(**dict(C(.9, .4, .7), doubleSided=True))), translation=[2.8, 1., -2.5], rotation=h(1.1))
+    b = g.mesh(box(.5, .5, .5), red); c2 = g.node(False, mesh=b, translation=[0, 1., 0], scale=[.7, .7, .7]); c1 = g.node(False, mesh=b, translation=[.2, .9, 0], rotation=h(.6), children=[c2]); g.node(mesh=b, translation=[-2.6, .25, 3.8], children=[c1])
+    g.save(path)
+
 def muze(path, K, fmt='JPEG'):
     g = Glb(); r = np.random.default_rng(42); mats = []
     for m in range(8):
@@ -101,5 +118,5 @@ def muze(path, K, fmt='JPEG'):
     g.save(path)
 
 if __name__ == '__main__':
-  here = Path(__file__).parent; ozellik(here / 'ozellik.glb')
+  here = Path(__file__).parent; ozellik(here / 'ozellik.glb'); golge(here / 'golge.glb')
   for k in map(int, sys.argv[1:] or ['2000']): muze(here / f'muze-{k}.glb', k)

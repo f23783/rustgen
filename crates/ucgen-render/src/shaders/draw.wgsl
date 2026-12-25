@@ -48,6 +48,7 @@ struct Plain {
     @location(0) position: vec3f,
     @location(1) normal: vec3f,
     @location(2) @interpolate(flat) material: u32,
+    // @shadow @location(8) world: vec3f,
 }
 
 struct Varyings {
@@ -60,6 +61,7 @@ struct Varyings {
     @location(5) color: vec4f,
     @location(6) uv1: vec2f,
     @location(7) bitangent: vec3f,
+    // @shadow @location(8) world: vec3f,
 }
 
 fn project(p: vec3f, n: vec3f, slot: u32) -> Plain {
@@ -73,13 +75,19 @@ fn project(p: vec3f, n: vec3f, slot: u32) -> Plain {
     let y = cross(w.z.xyz, w.x.xyz);
     let z = cross(w.x.xyz, w.y.xyz);
     let normal = vec3f(dot(x, n), dot(y, n), dot(z, n)) * sign(dot(x, w.x.xyz));
+    var id = meshes[slot].material;
+    // @shadow id |= (meshes[slot].flags & 2u) << 30u;
     return Plain(frame.projection * position, position.xyz,
-                 normalize((frame.view * vec4f(normal, 0.0)).xyz), meshes[slot].material);
+                 normalize((frame.view * vec4f(normal, 0.0)).xyz), id,
+                 // @shadow transform(w, p),
+    );
 }
 
 fn expand(v: Plain) -> Varyings {
     return Varyings(v.clip, v.position, v.normal, v.material,
-                    vec2f(0), vec4f(0), vec4f(1), vec2f(0), vec3f(0));
+                    vec2f(0), vec4f(0), vec4f(1), vec2f(0), vec3f(0),
+                    // @shadow v.world,
+    );
 }
 
 @vertex
@@ -106,7 +114,9 @@ fn vertex_ext(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) slot: u
     let view_t = (frame.view * vec4f(t, 0)).xyz;
     let bitangent = cross(v.normal, view_t * inverseSqrt(max(dot(view_t, view_t), 1e-30))) * tangent.w;
     return Varyings(v.clip, v.position, v.normal, v.material, uv,
-                    vec4f(view_t, tangent.w), color, uv1, bitangent);
+                    vec4f(view_t, tangent.w), color, uv1, bitangent,
+                    // @shadow v.world,
+    );
 }
 
 struct Surface {
@@ -116,12 +126,18 @@ struct Surface {
     normal: vec3f,
 }
 
+fn material_id(packed: u32) -> u32 {
+    var id = packed;
+    // @shadow id &= 0x7fffffffu;
+    return id;
+}
+
 fn params(id: u32) -> u32 {
     return 2u * (frame.material_count + id);
 }
 
 fn surface(input: Varyings) -> Surface {
-    let id = input.material;
+    let id = material_id(input.material);
     let c = materials[2u*id];
     let e = materials[2u*id+1u];
     var s = Surface(Material(c.rgb, c.w, e.rgb, e.w), 1, 1, vec3f(0, 0, 1));
@@ -134,7 +150,7 @@ fn surface(input: Varyings) -> Surface {
 }
 
 fn sample_map(tex: texture_2d_array<f32>, smp: sampler, input: Varyings, index: u32) -> vec4f {
-    let i = 4u * frame.material_count + 10u * input.material + 2u * index;
+    let i = 4u * frame.material_count + 10u * material_id(input.material) + 2u * index;
     let u = materials[i];
     let v = materials[i+1u];
     let uv = vec3f(select(input.uv, input.uv1, v.w == 1.0), 1);
@@ -155,11 +171,11 @@ fn mapped(input: Varyings) -> Surface {
     }
     if has_normal {
         let n = sample_map(normal_map, normal_s, input, 2u).xyz * 2.0 - 1.0;
-        s.normal = vec3f(n.xy * materials[params(input.material)].xy, n.z);
+        s.normal = vec3f(n.xy * materials[params(material_id(input.material))].xy, n.z);
     }
     if has_ao {
         let ao = sample_map(ao_map, ao_s, input, 3u).r;
-        s.ao = (ao-1.0)*materials[params(input.material)].z + 1.0;
+        s.ao = (ao-1.0)*materials[params(material_id(input.material))].z + 1.0;
     }
     if has_emission { s.m.emissive *= sample_map(emission_map, emission_s, input, 4u).rgb; }
     return s;
@@ -184,19 +200,19 @@ fn output_color(linear: vec3f, alpha: f32, id: u32) -> vec4f {
 @fragment
 fn basic(input: Plain) -> @location(0) vec4f {
     let s = surface(expand(input));
-    return output_color(s.m.color + s.m.emissive, s.alpha, input.material);
+    return output_color(s.m.color + s.m.emissive, s.alpha, material_id(input.material));
 }
 
 @fragment
 fn basic_colored(input: Varyings) -> @location(0) vec4f {
     let s = surface(input);
-    return output_color(s.m.color + s.m.emissive, s.alpha, input.material);
+    return output_color(s.m.color + s.m.emissive, s.alpha, material_id(input.material));
 }
 
 @fragment
 fn basic_mapped(input: Varyings) -> @location(0) vec4f {
     let s = mapped(input);
-    return output_color(s.m.color*s.ao + s.m.emissive, s.alpha, input.material);
+    return output_color(s.m.color*s.ao + s.m.emissive, s.alpha, material_id(input.material));
 }
 
 const INV_PI = 0.3183098861837907;
@@ -285,6 +301,9 @@ fn light_surface(input: Varyings, front: bool, s: Surface) -> vec4f {
         let l = normalize(direction);
         let nl = saturate(dot(n, l));
         if nl <= 0.0 { continue; }
+        // @shadow if (input.material & 0x80000000u) != 0u {
+        // @shadow     color *= shadow_factor(i, light, input.world, n, input.clip.xy);
+        // @shadow }
         let h = normalize(l + v);
         let nh = saturate(dot(n, h));
         let vh = saturate(dot(v, h));
@@ -310,7 +329,7 @@ fn light_surface(input: Varyings, front: bool, s: Surface) -> vec4f {
         indirect_specular *= multi_bounce(so, f0);
     }
     let color = (direct_diffuse + indirect_diffuse) + (direct_specular + indirect_specular);
-    return output_color(color + m.emissive, s.alpha, input.material);
+    return output_color(color + m.emissive, s.alpha, material_id(input.material));
 }
 
 @fragment
