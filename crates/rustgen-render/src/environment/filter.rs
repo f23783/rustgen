@@ -10,6 +10,12 @@ pub fn lighting_size(width: u32) -> u32 {
     1 << (width / 4).max(256).ilog2()
 }
 
+/// three.js uses the height. A 2:1 map has that detail; a tall, narrow one does not,
+/// and its cube could take gigabytes.
+pub fn sharp_size(width: u32, height: u32) -> u32 {
+    height.min((width / 2).max(256))
+}
+
 pub fn blur_size(width: u32) -> u32 {
     1 << (width / 8).clamp(256, 512).ilog2()
 }

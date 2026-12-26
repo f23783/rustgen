@@ -121,3 +121,15 @@ fn hdr_4k_mip_energy_and_contrast() {
     }
     assert!(variance < 0.13);
 }
+
+#[test]
+fn sharp_cube_follows_the_height_only_for_wide_maps() {
+    for (w, h, size) in [
+        (1024, 512, 512),
+        (8192, 4096, 4096),
+        (8, 8192, 256),
+        (1, 1, 1),
+    ] {
+        assert_eq!(sharp_size(w, h), size);
+    }
+}

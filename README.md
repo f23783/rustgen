@@ -80,7 +80,7 @@ let map = scene.add_environment(EnvironmentMap::from_hdr(&std::fs::read("gokyuzu
 scene.environment = Some(Environment::new(map));                                  // aydınlatır
 scene.backdrop = Some(Backdrop { blurriness: 0.3, ..Backdrop::new(map) });        // arka planda görünür
 ```
-Radiance `.hdr` (RGBE) ya da `EnvironmentMap::from_fn` ile üretilmiş harita. Şiddet ve dönüş süzmeden değişir. Kenarı aygıtın doku sınırını (çoğu yerde 8192) aşan harita ortalaması alınarak küçültülür. Karşılaştırma: `node run.mjs rustgen:static:@metal::arka webgpu:static:@metal::arka --hizli --shot=/tmp/x`.
+Radiance `.hdr` (RGBE) ya da `EnvironmentMap::from_fn` ile üretilmiş harita. Şiddet ve dönüş süzmeden değişir. Kenarı aygıtın doku sınırını (çoğu yerde 8192) aşan harita ortalaması alınarak küçültülür. Net arka plan, three.js gibi harita yüksekliği kadar kenarlı bir küp tutar: 2048×1024'te 50 MB, 8192×4096'da 805 MB. Karşılaştırma: `node run.mjs rustgen:static:@metal::arka webgpu:static:@metal::arka --hizli --shot=/tmp/x`.
 
 ## glTF
 `rustgen_gltf::load_file("model.glb", &mut scene)`. GLB ve JSON, PNG/JPEG, beş PBR haritası, maske ve saydamlık, köşe rengi, nokta/yön ışığı, unlit, uv dönüşümü. Yok sayılan her özellik `Loaded::warnings`'e yazılır.

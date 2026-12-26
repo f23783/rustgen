@@ -91,7 +91,7 @@ impl Map {
         if sharp {
             self.sharp = Some(filter::view(&bake.project(
                 image.as_ref().unwrap(),
-                height,
+                filter::sharp_size(width, height),
                 true,
             )));
         }
