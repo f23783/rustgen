@@ -1,3 +1,4 @@
+#![allow(clippy::excessive_precision)] // half.in: JavaScript'in yazdığı basamaklar
 use rustgen_core::{EnvironmentMap, environment::half};
 
 // three.js r188 DataUtils.toHalfFloat ile üretilen değerler.

@@ -1,4 +1,4 @@
-"""Deneme modellerini üretir (dış dosya indirmeden): ozellik.glb, golge.glb, muze-<K>.glb ve karma-<K>.glb. Kullanım: python3 -I uret.py [K | karma-K ...]"""
+"""Deneme modellerini üretir (dış dosya indirmeden): ozellik.glb, golge.glb, metal.glb, cevre.hdr, muze-<K>.glb ve karma-<K>.glb. Kullanım: python3 -I uret.py [K | karma-K ...]"""
 import io, json, struct, sys, math
 from pathlib import Path
 import numpy as np
@@ -151,8 +151,47 @@ def karma(path, K):
             kid = g.node(d == 0, mesh=small(n, n % 9), translation=at() if d == 0 else [1.6, .4, 0], rotation=[0, 0, .3827, .9239], scale=scale, **extra)
     g.save(path)
 
+def cevre(path, w=1024):
+    """Radiance RGBE ortam haritası (doğrusal ışık). Yön ↔ piksel three.js'inki: u = atan2(z,x)/2π+.5, v = asin(y)/π+.5; ilk satır +Y."""
+    h = w // 2; lon, lat = np.meshgrid(((np.arange(w) + .5) / w - .5) * 2 * np.pi, (.5 - (np.arange(h) + .5) / h) * np.pi); y = np.sin(lat)
+    d = np.stack([np.cos(lat) * np.cos(lon), y, np.cos(lat) * np.sin(lon)], -1)
+    sky = np.array([.45, .65, 1.]) + (np.array([.06, .13, .42]) - [.45, .65, 1.]) * np.sqrt(np.clip(y, 0, 1))[..., None]
+    c = np.where(y[..., None] > 0, sky, [.17, .13, .10]) + np.exp(-(y / .07) ** 2)[..., None] * [.9, .6, .35]
+    def rect(lon0, lat0, dlon, lat1): return (np.abs(np.angle(np.exp(1j * (lon - np.radians(lon0))))) <= np.radians(dlon)) & (np.abs(lat - np.radians(lat0)) <= np.radians(lat1))
+    for lon0, lat0, dlon, dlat in [(135, 32, 22, 14), (-45, 28, 14, 20)]: c[rect(lon0, lat0, dlon, dlat)] = 8.  # ışık kutuları
+    for lon0, col in [(0, [3, 0, 0]), (180, [0, 3, 3]), (90, [0, 3, 0]), (-90, [1.8, 0, 3])]: c[rect(lon0, 0, 4, 4)] = col  # +X, -X, +Z, -Z
+    a, e = np.radians([35, 45]); c[d @ [np.cos(e) * np.cos(a), np.sin(e), np.cos(e) * np.sin(a)] >= np.cos(np.radians(1.5))] = [400, 380, 340]  # güneş
+    m = c.max(-1); ex = np.frexp(m)[1]; px = np.dstack([c * np.ldexp(1., 8 - ex)[..., None], ex + 128]); px[m < 1e-32] = 0; px = px.astype('uint8')
+    out = bytearray(f'#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {h} +X {w}\n'.encode())
+    def lit(a):
+        for i in range(0, len(a), 128): q = a[i:i + 128]; out.append(len(q)); out.extend(q.tobytes())
+    for row in px:
+        out.extend((2, 2, w >> 8, w & 255))
+        for ch in row.T:
+            edge = np.r_[0, np.flatnonzero(np.diff(ch)) + 1, w]; done = 0
+            for a, b in zip(edge[:-1], edge[1:]):
+                if b - a < 4: continue
+                lit(ch[done:a]); done = b
+                for i in range(a, b, 127): out.extend((128 + min(127, b - i), ch[a]))
+            lit(ch[done:])
+    Path(path).write_bytes(out); print(path, f'{len(out) / 1e6:.1f} MB', f'{w}x{h}')
+
+def metal(path):
+    """PBR/ortam ışığı denemesi: pürüz × malzeme küre ızgarası, örtme haritalı arka düzlem, saydam ve unlit küre, düz ayna. Işık yok."""
+    g = Glb(); P = lambda **k: dict(pbrMetallicRoughness=k); b = ball(.8, 0, 0, 48, 32); plain = {k: b[k] for k in ('p', 'n', 'i')}; q = quad(1.)
+    nm = g.tex(normalmap(noise(256, 3), 6)); ao = g.tex(tiles(256, 11, [255, 255, 255], [60, 60, 60])); g.j['extensionsUsed'] += ['KHR_materials_unlit']
+    rows = [([.9, .9, .9], 1., {}), ([1., .766, .336], 1., {}), ([.1, .25, .8], 0., {}), ([.9, .9, .9], 1., dict(normalTexture=dict(index=nm)))]
+    for y, (c, met, ek) in enumerate(rows):
+        for x, rough in enumerate([0., .1, .25, .4, .6, .8, 1.]):
+            g.node(mesh=g.mesh(b if ek else plain, g.mat(**P(baseColorFactor=[*c, 1], metallicFactor=met, roughnessFactor=rough), **ek)), translation=[(x - 3) * 2., (1.5 - y) * 2., 0])
+    g.node(mesh=g.mesh(q, g.mat(**P(baseColorFactor=[.7, .7, .7, 1], metallicFactor=0., roughnessFactor=.8), occlusionTexture=dict(index=ao))), translation=[0, 0, -1.5], scale=[7.2, 4.2, 1])
+    g.node(mesh=g.mesh(plain, g.mat(**P(baseColorFactor=[.7, .85, 1, .25], metallicFactor=0., roughnessFactor=.05), alphaMode='BLEND')), translation=[-8.7, 1.2, 0])
+    g.node(mesh=g.mesh(plain, g.mat(**P(baseColorFactor=[.9, .4, .1, 1]), extensions=dict(KHR_materials_unlit={}))), translation=[-8.7, -1.2, 0])
+    g.node(mesh=g.mesh(quad(1.5), g.mat(**P(baseColorFactor=[.95, .95, .95, 1], metallicFactor=1., roughnessFactor=0.), doubleSided=True)), translation=[8.8, 0, 0], rotation=[0, -.258819, 0, .9659258])
+    g.save(path)
+
 if __name__ == '__main__':
-  here = Path(__file__).parent; ozellik(here / 'ozellik.glb'); golge(here / 'golge.glb')
+  here = Path(__file__).parent; ozellik(here / 'ozellik.glb'); golge(here / 'golge.glb'); cevre(here / 'cevre.hdr'); metal(here / 'metal.glb')
   for a in sys.argv[1:] or ['2000', 'karma-600']:
     if a.startswith('karma-'): karma(here / f'{a}.glb', int(a[6:]))
     else: muze(here / f'muze-{int(a)}.glb', int(a))

@@ -2,6 +2,7 @@
 pub mod camera;
 pub mod environment;
 pub mod geometry;
+pub mod hdr;
 pub mod material;
 pub mod scene;
 pub mod shadow;
