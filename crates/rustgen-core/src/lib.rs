@@ -1,11 +1,13 @@
 //! rustgen-core: GPU'dan bağımsız sahne. Bütün veri GPU'ya kopyalanacağı düzende tutulur.
 pub mod camera;
+pub mod environment;
 pub mod geometry;
 pub mod material;
 pub mod scene;
 pub mod shadow;
 pub mod texture;
 pub use camera::{Frustum, PerspectiveCamera};
+pub use environment::{Backdrop, Environment, EnvironmentId, EnvironmentMap};
 pub use geometry::{Geometry, Vertex, VertexExt};
 pub use glam;
 pub use material::{Alpha, Material, Shading, Side};

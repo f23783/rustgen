@@ -1,4 +1,7 @@
-use crate::{Geometry, Material, Shadow, Texture, TextureId};
+use crate::{
+    Backdrop, Environment, EnvironmentId, EnvironmentMap, Geometry, Material, Shadow, Texture,
+    TextureId,
+};
 use bytemuck::{Pod, Zeroable};
 use glam::{Affine3A, Quat, Vec3};
 use std::{
@@ -155,10 +158,14 @@ impl Default for SceneId {
 pub struct Scene {
     id: SceneId,
     pub background: Vec3,
+    /// Doluysa `background` rengi yerine bu harita görünür.
+    pub backdrop: Option<Backdrop>,
+    pub environment: Option<Environment>,
     pub lights: Vec<Light>,
     geometries: Vec<Geometry>,
     materials: Vec<Material>,
     textures: Vec<Texture>,
+    environments: Vec<EnvironmentMap>,
     geometry_version: u64,
     texture_version: u64,
     structure_version: u64,
@@ -210,6 +217,15 @@ impl Scene {
         self.textures.push(t);
         self.texture_version += 1;
         id
+    }
+    /// Haritalar yalnız eklenir; numara hep aynı haritayı gösterir. Çizici bir haritayı ilk kullanıldığı karede süzer.
+    pub fn add_environment(&mut self, map: EnvironmentMap) -> EnvironmentId {
+        let id = EnvironmentId(self.environments.len() as u32);
+        self.environments.push(map);
+        id
+    }
+    pub fn environments(&self) -> &[EnvironmentMap] {
+        &self.environments
     }
     pub fn textures(&self) -> &[Texture] {
         &self.textures
