@@ -18,6 +18,7 @@ impl Sky {
             label: Some("background sphere"),
             source: gpu::ShaderSource::Wgsl(
                 concat!(
+                    include_str!("../shaders/frame.wgsl"),
                     include_str!("../shaders/common.wgsl"),
                     include_str!("../shaders/backdrop.wgsl")
                 )

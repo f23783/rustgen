@@ -9,7 +9,7 @@ try {
   const r = gpu ? new T.WebGPURenderer({ antialias: false, powerPreference: 'high-performance' }) : new T.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   if (gpu) { await r.init(); r.frameAutoUpdate = false;   // döngü rAF'tan hızlı çizer; kare numarası her çizimde artmazsa gölge atlanır
     if (!r.backend.isWebGPUBackend) throw Error('WebGPU yok'); }
-  r.setSize(S.W, S.H); const scene = new T.Scene(); scene.background = new T.Color(0x101418); await S.threeEnv(T, scene, S.ENV(q));
+  S.threeTone(r, S.TONE(q)); r.setSize(S.W, S.H); const scene = new T.Scene(); scene.background = new T.Color(0x101418); await S.threeEnv(T, scene, S.ENV(q));
   const cam = new T.PerspectiveCamera(60, S.W / S.H, .1, M.side ? M.side * 3 : 100); scene.add(new T.AmbientLight(0xffffff, M.ambient)); const sun = new T.DirectionalLight(0xffffff, M.sun); sun.position.set(3, 5, 2); scene.add(sun);
   const g = await new GLTFLoader().parseAsync(bytes, ''); let step = () => {};
   const items = []; g.scene.traverse(o => { if (o.isMesh) items.push(o); });

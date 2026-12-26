@@ -46,6 +46,7 @@ export const MODEL = q => {
   const name = q.get('model'), k = +(name.match(/\d+$/)?.[0] ?? 0), side = Math.cbrt(k) * 3;
   if (k) return { name, side, ambient: .4, sun: 2.5, reach: side * .87, cam: t => cameraAt(t, side) };
   if (name === 'DamagedHelmet') return { name, side: 0, ambient: 0, sun: 2, reach: 2, cam: t => [Math.sin(t * .6) * 2.4, .5, Math.cos(t * .6) * 2.4] };
+  if (name === 'ton') return { name, side: 0, ambient: 0, sun: 0, reach: 9, cam: () => [0, 0, 9] };
   if (name === 'metal') return { name, side: 0, ambient: 0, sun: 1, reach: 9, cam: orbit };
   return name === 'golge' ? { name, side: 0, ambient: .35, sun: 2.2, reach: 9, cam: t => [Math.sin(t * .5) * 6, 5, 10] } : { name, side: 0, ambient: 1, sun: 2, reach: 8, cam: orbit };
 };
@@ -53,7 +54,7 @@ export const spin = (i, t) => t * (.5 + (i % 7) / 7);
 // Gölge: 'gunes' | 'nokta' | 'ikisi'; '-tek' eki three.js'te haritayı bir kez çizdirir (durağan sahnede uzman ayarı).
 // sun: [harita, bias, normalBias, radius, küre yarıçapı]; point: [x, y, z, şiddet, menzil, harita, bias, normalBias, radius, yakın]
 export function SHADOW(q, reach) {
-  const kind = q.get('shadow') ?? '', small = reach < 10; if (!kind) return null;
+  const kind = q.get('shadow') ?? '', small = reach < 10; if (!kind) return null; if (!/^(gunes|nokta|ikisi)(-tek)?$/.test(kind)) throw Error('bilinmeyen gölge: ' + kind);
   return { once: kind.endsWith('-tek'),
     sun: kind.startsWith('nokta') ? null : [2048, -.0005, .02, 1.5, reach],
     point: kind.startsWith('gunes') ? null : small ? [1.5, 3.2, 1, 40, 14, 1024, -.001, .02, 2, .1] : [0, 0, 0, reach * reach * .4, reach, 1024, -.001, .02, 2, .1] };
@@ -68,7 +69,7 @@ export function threeShadow(T, r, scene, sun, meshes, cfg) {
 // Ortam haritası: 'isik' yalnız aydınlatır, 'arka' arka planda da görünür, 'bulanik' arka planı bulanık; '-don' eki ikisini de döndürür.
 // light: [şiddet, x, y, z açıları (XYZ sırası)]; back: aynısı + bulanıklık
 export function ENV(q) {
-  const kind = q.get('ortam') ?? ''; if (!kind) return null; const rot = kind.endsWith('-don') ? [.3, 1.1, -.2] : [0, 0, 0];
+  const kind = q.get('ortam') ?? ''; if (!kind) return null; if (!/^(isik|arka|bulanik)(-don)?$/.test(kind)) throw Error('bilinmeyen ortam: ' + kind); const rot = kind.endsWith('-don') ? [.3, 1.1, -.2] : [0, 0, 0];
   return { light: [.8, ...rot], back: kind.startsWith('isik') ? [] : [1, ...rot, kind.startsWith('bulanik') ? .4 : 0] };
 }
 export async function threeEnv(T, scene, cfg) {
@@ -76,3 +77,10 @@ export async function threeEnv(T, scene, cfg) {
   const [i, ...r] = cfg.light; scene.environment = t; scene.environmentIntensity = i; scene.environmentRotation.set(...r);
   if (cfg.back.length) { const [b, x, y, z, blur] = cfg.back; scene.background = t; scene.backgroundIntensity = b; scene.backgroundRotation.set(x, y, z); scene.backgroundBlurriness = blur; }
 }
+// Ton eşleme: '<ad>[-<pozlama>]', ör. 'aces-1.5'. Sayılar three.js sabitleri.
+export function TONE(q) {
+  const s = q.get('ton') ?? ''; if (!s) return null; const i = s.indexOf('-'), name = i < 0 ? s : s.slice(0, i), exposure = i < 0 ? 1 : parseFloat(s.slice(i + 1));   // yalnız ilk tire ayraç: 'aces-1e-3'
+  const mode = { yok: 0, linear: 1, reinhard: 2, cineon: 3, aces: 4, agx: 6, neutral: 7 }[name]; if (mode === undefined) throw Error('bilinmeyen ton: ' + name); if (!Number.isFinite(exposure)) throw Error('bozuk pozlama: ' + s);
+  return [mode, exposure];
+}
+export const threeTone = (r, cfg) => { if (cfg) [r.toneMapping, r.toneMappingExposure] = cfg; };

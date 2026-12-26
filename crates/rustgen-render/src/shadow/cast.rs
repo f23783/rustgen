@@ -186,6 +186,7 @@ impl CastPipelines {
             label: Some("cast"),
             source: gpu::ShaderSource::Wgsl(
                 concat!(
+                    include_str!("../shaders/frame.wgsl"),
                     include_str!("../shaders/common.wgsl"),
                     include_str!("../shaders/cluster.wgsl"),
                     include_str!("../shaders/cast.wgsl")

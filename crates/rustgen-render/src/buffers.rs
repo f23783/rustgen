@@ -15,6 +15,10 @@ pub struct Frame {
     pub light_count: u32,
     pub encode_srgb: u32,
     pub material_count: u32,
+    pub direct: u32,
+    pub tone_mapping: u32,
+    pub exposure: f32,
+    pub padding: u32,
 }
 
 #[repr(C)]

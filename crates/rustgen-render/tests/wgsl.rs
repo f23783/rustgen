@@ -46,6 +46,7 @@ fn validate_with(source: &str, caps: Capabilities) {
 #[test]
 fn cull() {
     validate(concat!(
+        include_str!("../src/shaders/frame.wgsl"),
         include_str!("../src/shaders/common.wgsl"),
         include_str!("../src/shaders/cull.wgsl")
     ));
@@ -54,6 +55,7 @@ fn cull() {
 #[test]
 fn draw() {
     validate(concat!(
+        include_str!("../src/shaders/frame.wgsl"),
         include_str!("../src/shaders/common.wgsl"),
         include_str!("../src/shaders/cluster.wgsl"),
         include_str!("../src/shaders/draw.wgsl")
@@ -62,12 +64,16 @@ fn draw() {
 
 #[test]
 fn fullscreen() {
-    validate(include_str!("../src/shaders/fullscreen.wgsl"));
+    validate(concat!(
+        include_str!("../src/shaders/frame.wgsl"),
+        include_str!("../src/shaders/fullscreen.wgsl")
+    ));
 }
 
 #[test]
 fn shadow_depth() {
     validate(concat!(
+        include_str!("../src/shaders/frame.wgsl"),
         include_str!("../src/shaders/common.wgsl"),
         include_str!("../src/shaders/cluster.wgsl"),
         include_str!("../src/shaders/cast.wgsl")
@@ -77,6 +83,7 @@ fn shadow_depth() {
 #[test]
 fn shadow_receivers() {
     let source = concat!(
+        include_str!("../src/shaders/frame.wgsl"),
         include_str!("../src/shaders/common.wgsl"),
         include_str!("../src/shaders/cluster.wgsl"),
         include_str!("../src/shaders/draw.wgsl")
@@ -90,10 +97,12 @@ fn shadow_receivers() {
 fn environments() {
     validate(include_str!("../src/shaders/filter.wgsl"));
     validate(concat!(
+        include_str!("../src/shaders/frame.wgsl"),
         include_str!("../src/shaders/common.wgsl"),
         include_str!("../src/shaders/backdrop.wgsl")
     ));
     let source = concat!(
+        include_str!("../src/shaders/frame.wgsl"),
         include_str!("../src/shaders/common.wgsl"),
         include_str!("../src/shaders/cluster.wgsl"),
         include_str!("../src/shaders/draw.wgsl")

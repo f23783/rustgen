@@ -231,6 +231,7 @@ impl Shadows {
                 light_count: v * draws,
                 encode_srgb: v * self.instances,
                 material_count: scene.materials().len() as u32,
+                ..bytemuck::Zeroable::zeroed()
             };
             upload.write(&self.frames, self.stride * u64::from(v), &[frame]);
             if bytes != 0 {

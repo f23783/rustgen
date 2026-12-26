@@ -1,6 +1,6 @@
 # rustgen
 
-three.js'in sahne modeli (Scene, Mesh, Material, Camera), Rust'ta ve GPU'nun yönettiği bir çiziciyle. Tarayıcıda WebGPU (wasm, gzip 571 KB, glTF okuyucusu dahil), masaüstünde Vulkan/Metal/DX12.
+three.js'in sahne modeli (Scene, Mesh, Material, Camera), Rust'ta ve GPU'nun yönettiği bir çiziciyle. Tarayıcıda WebGPU (wasm, gzip 576 KB, glTF okuyucusu dahil), masaüstünde Vulkan/Metal/DX12.
 Kullanıcı ayrı mesh'ler ekler; birleştirme, görünürlük testi ve yükleme motorun işidir.
 
 ## Ölçüm (v0.4, 2026-12-26)
@@ -35,6 +35,14 @@ Aynı sahneler, 1024×512 HDR harita hem aydınlatıyor hem arka planda. Bir kez
 | 2000 farklı geometri dönüyor | 0,38 / 1,7 | **0,45** / 1,6–1,7 | 0,54–0,55 / **1,2** | 5,3 / 11 | 13 / 14 |
 | 28 metal küre, durağan | – | **0,11** / 1,7 | – | 0,17 / **0,9** | 0,26 / 1,5 |
 
+### Ton eşleme (v0.6)
+Eğri ayrı bir ekran geçişi istemez: opak karede doğrudan parça gölgelendiricisinde uygulanır. Bedeli ölçüm gürültüsünün içinde. ACES açık:
+
+| Sahne | rustgen, kapalı | rustgen, ACES | three.js en iyi elle ayar, ACES | three.js WebGPU mesh, ACES |
+|---|---|---|---|---|
+| 50 bin dönüyor | 2,7–2,8 / 9,2–10,5 | **2,6–2,8 / 9,4–9,7** | 20–22 / 55–56 | 162 / 174 |
+| 2000 farklı geometri dönüyor, ortam haritalı | 0,46–0,49 / 1,8–2,0 | **0,48–0,50** / 1,7–2,1 | 0,54–0,78 / **1,2–1,8** | – |
+
 ### Gerçek model: DamagedHelmet
 Khronos'un deneme modeli (tek nesne, 15 bin üçgen, 5 JPEG doku), güneş gölgesi ve HDR haritayla. Beş açıda görüntü three.js WebGPU ile eş (ortalama fark ≤ 0,013/255), uyarı yok.
 
@@ -54,7 +62,7 @@ Okurken:
 - Tek makine, tek tarayıcı, 1–2 koşu; ölçerken başka uygulamalar açıktı.
 - v0.1–v0.3'te verilen süreler farklı bir kuralla ölçülmüştü, bu tabloyla karşılaştırılamaz. `bench/results/v03-*` içindeki three.js WebGPU gölge süreleri eksik çizim içerebilir (`bench/deney/RAPOR.md`).
 
-**Görüntü** three.js WebGPU ile eş: on sekiz deneme sahnesinde ortalama fark ≤ 0,055/255, 2/255'i aşan piksel en çok %0,006.
+**Görüntü** three.js WebGPU ile eş: on sekiz deneme sahnesinde ortalama fark ≤ 0,055/255, 2/255'i aşan piksel en çok %0,006. Altı ton eğrisi üç sahnede ≤ 0,003/255.
 
 ![rustgen ile çizilmiş metal küreler](docs/gorsel/metal.png)
 
@@ -93,11 +101,20 @@ scene.backdrop = Some(Backdrop { blurriness: 0.3, ..Backdrop::new(map) });      
 ```
 Radiance `.hdr` (RGBE) ya da `EnvironmentMap::from_fn` ile üretilmiş harita. Şiddet ve dönüş süzmeden değişir. Kenarı aygıtın doku sınırını (çoğu yerde 8192) aşan harita ortalaması alınarak küçültülür. Net arka plan, three.js gibi harita yüksekliği kadar kenarlı bir küp tutar: 2048×1024'te 50 MB, 8192×4096'da 805 MB. Karşılaştırma: `node run.mjs rustgen:static:@metal::arka webgpu:static:@metal::arka --hizli --shot=/tmp/x`.
 
+## Ton eşleme
+```rust
+renderer.tone_mapping = ToneMapping::AcesFilmic;   // None, Linear, Reinhard, Cineon, AcesFilmic, AgX, Neutral
+renderer.exposure = 1.2;
+```
+Parlak alanlar beyaza kırpılmak yerine yumuşakça sıkışır. Başta kapalı, three.js gibi; kapalıyken pozlama da uygulanmaz. İkisi her karede serbestçe değişir, hiçbir şey yeniden derlenmez. three.js `WebGPURenderer` gibi bütün görüntüye uygulanır: arka plan rengi ve gökyüzü dahil, `material.toneMapped` karşılığı yok. Karşılaştırma: `node run.mjs rustgen:static:@ton:::aces webgpu:static:@ton:::aces --hizli --shot=/tmp/x`.
+
+![Aynı sahne: kapalı, ACES, AgX, Neutral](docs/gorsel/ton.png)
+
 ## glTF
 `rustgen_gltf::load_file("model.glb", &mut scene)`. GLB ve JSON, PNG/JPEG, beş PBR haritası, maske ve saydamlık, köşe rengi, nokta/yön ışığı, unlit, uv dönüşümü. Yok sayılan her özellik `Loaded::warnings`'e yazılır.
 Deneme modelleri: `python3 -I bench/models/uret.py 500 2000`; karşılaştırma: `node run.mjs rustgen:static:@ozellik webgpu:static:@ozellik --shot=/tmp/x` ve `bench/fark.py`.
 
 ## Yok (henüz)
-Ton eşleme (parlak alanlar beyaza kırpılır), malzeme başına ortam haritası, küp/EXR/KTX2 harita, VSM ve basit gölge süzgeci, basamaklı gölge, animasyon, iskelet, morph, Draco/meshopt/KTX2, spot ışık, WebGL2 yedeği, JavaScript API'si. Dokular CPU belleğinde de kalır.
+Özel ton eğrisi, malzeme başına ortam haritası, küp/EXR/KTX2 harita, VSM ve basit gölge süzgeci, basamaklı gölge, animasyon, iskelet, morph, Draco/meshopt/KTX2, spot ışık, WebGL2 yedeği, JavaScript API'si. Dokular CPU belleğinde de kalır.
 
 Tasarım: `docs/TASARIM.md`. Lean ispatları: `.lean-algo/`. Gölgelendirme three.js'ten uyarlandı (MIT, `crates/rustgen-render/src/shaders/three-LICENSE`).

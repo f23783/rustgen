@@ -17,14 +17,10 @@ fn mip(input: Screen) -> @location(0) vec4f {
     return textureSample(source, linear, input.uv);
 }
 
-override encode: bool = false;
+@group(0) @binding(2) var<uniform> frame: Frame;
 
 @fragment
 fn resolve(input: Screen) -> @location(0) vec4f {
     let color = textureLoad(source, vec2i(input.position.xy), 0);
-    if encode {
-        let high = 1.055 * pow(color.rgb, vec3f(0.41666)) - 0.055;
-        return vec4f(select(high, 12.92 * color.rgb, color.rgb <= vec3f(0.0031308)), color.a);
-    }
-    return color;
+    return vec4f(display_color(color.rgb), color.a);
 }

@@ -1,13 +1,3 @@
-struct Frame {
-    view: mat4x4f,
-    projection: mat4x4f,
-    planes: array<vec4f, 6>,
-    nodes: u32,
-    light_count: u32,
-    encode_srgb: u32,
-    material_count: u32,
-}
-
 struct World {
     x: vec4f,
     y: vec4f,
@@ -39,12 +29,10 @@ struct ClusterItem {
 }
 
 fn encode_color(linear: vec3f, a: f32) -> vec4f {
-    // WebGPURenderer uses a HalfFloatType framebuffer before its sRGB pass.
-    let c = max(linear, vec3f(0.0));
+    // WebGPURenderer uses a HalfFloatType framebuffer before its output pass.
+    // Clamp to its largest value: infinity would turn into NaN in the tone curves.
+    let c = clamp(linear, vec3f(0.0), vec3f(65504.0));
     let rgb = vec3f(unpack2x16float(pack2x16float(c.rg)), unpack2x16float(pack2x16float(c.bb)).x);
-    if frame.encode_srgb != 0u {
-        let high = 1.055 * pow(rgb, vec3f(0.41666)) - 0.055;
-        return vec4f(select(high, 12.92 * rgb, rgb <= vec3f(0.0031308)), a);
-    }
+    if frame.direct != 0u { return vec4f(display_color(rgb), a); }
     return vec4f(rgb, a);
 }

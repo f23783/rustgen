@@ -1,4 +1,4 @@
-"""Deneme modellerini üretir (dış dosya indirmeden): ozellik.glb, golge.glb, metal.glb, cevre.hdr, muze-<K>.glb ve karma-<K>.glb. Kullanım: python3 -I uret.py [K | karma-K ...]"""
+"""Deneme modellerini üretir (dış dosya indirmeden): ozellik.glb, golge.glb, metal.glb, ton.glb, cevre.hdr, muze-<K>.glb ve karma-<K>.glb. Kullanım: python3 -I uret.py [K | karma-K ...]"""
 import io, json, struct, sys, math
 from pathlib import Path
 import numpy as np
@@ -190,8 +190,18 @@ def metal(path):
     g.node(mesh=g.mesh(quad(1.5), g.mat(**P(baseColorFactor=[.95, .95, .95, 1], metallicFactor=1., roughnessFactor=0.), doubleSided=True)), translation=[8.8, 0, 0], rotation=[0, -.258819, 0, .9659258])
     g.save(path)
 
+def ton(path):
+    """Ton eğrisi denemesi: ışıksız kareler. Sütun: 2^-10 … 2^15 parlaklık; satır: gri, doygun ve ara renkler. Ekranı düz renk doldurur, kenar yumuşatma yok."""
+    g = Glb(); g.j['extensionsUsed'] += ['KHR_materials_emissive_strength']; q = {k: v for k, v in quad(.24).items() if k != 't'}
+    rows = [(1, 1, 1), (1, 0, 0), (0, 1, 0), (0, 0, 1), (1, .5, .1), (.1, .4, 1), (.9, .1, .8), (.3, .8, .25), (1, .95, .9), (.02, .02, 1)]
+    for y, c in enumerate(rows):
+        for x in range(26):
+            m = g.mat(pbrMetallicRoughness=dict(baseColorFactor=[0, 0, 0, 1], metallicFactor=1., roughnessFactor=1.), emissiveFactor=list(map(float, c)), extensions=dict(KHR_materials_emissive_strength=dict(emissiveStrength=2. ** (x - 10))))
+            g.node(mesh=g.mesh(q, m), translation=[(x - 12.5) * .55, (4.5 - y) * .8, 0])
+    g.save(path)
+
 if __name__ == '__main__':
-  here = Path(__file__).parent; ozellik(here / 'ozellik.glb'); golge(here / 'golge.glb'); cevre(here / 'cevre.hdr'); metal(here / 'metal.glb')
+  here = Path(__file__).parent; ozellik(here / 'ozellik.glb'); golge(here / 'golge.glb'); cevre(here / 'cevre.hdr'); metal(here / 'metal.glb'); ton(here / 'ton.glb')
   for a in sys.argv[1:] or ['2000', 'karma-600']:
     if a.startswith('karma-'): karma(here / f'{a}.glb', int(a[6:]))
     else: muze(here / f'muze-{int(a)}.glb', int(a))

@@ -213,7 +213,14 @@ impl Textures {
                 let mut prev = view(0);
                 for level in 1..shape.levels {
                     let next = view(level);
-                    let bind = pipeline.bind(device, &prev, Some(sampler));
+                    let bind = pipeline.bind(
+                        device,
+                        &prev,
+                        gpu::BindGroupEntry {
+                            binding: 1,
+                            resource: gpu::BindingResource::Sampler(sampler),
+                        },
+                    );
                     pipeline.draw(&mut encoder, &next, &bind);
                     prev = next;
                 }

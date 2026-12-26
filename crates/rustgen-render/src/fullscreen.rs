@@ -5,7 +5,16 @@ pub struct Fullscreen(pub gpu::RenderPipeline);
 
 impl Fullscreen {
     pub fn new(device: &gpu::Device, format: gpu::TextureFormat, entry: &'static str) -> Self {
-        let shader = device.create_shader_module(gpu::include_wgsl!("shaders/fullscreen.wgsl"));
+        let shader = device.create_shader_module(gpu::ShaderModuleDescriptor {
+            label: Some("fullscreen"),
+            source: gpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("shaders/frame.wgsl"),
+                    include_str!("shaders/fullscreen.wgsl")
+                )
+                .into(),
+            ),
+        });
         Self(
             device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
                 label: Some(entry),
@@ -22,10 +31,7 @@ impl Fullscreen {
                 fragment: Some(gpu::FragmentState {
                     module: &shader,
                     entry_point: Some(entry),
-                    compilation_options: gpu::PipelineCompilationOptions {
-                        constants: &[("encode", f64::from(!format.has_srgb_suffix()))],
-                        ..Default::default()
-                    },
+                    compilation_options: Default::default(),
                     targets: &[Some(format.into())],
                 }),
                 multiview_mask: None,
@@ -34,29 +40,23 @@ impl Fullscreen {
         )
     }
 
+    /// `input` is the sampler for "mip" and the frame uniform for "resolve".
     pub fn bind(
         &self,
         device: &gpu::Device,
         view: &gpu::TextureView,
-        sampler: Option<&gpu::Sampler>,
+        input: gpu::BindGroupEntry<'_>,
     ) -> gpu::BindGroup {
-        let entries = [
-            gpu::BindGroupEntry {
-                binding: 0,
-                resource: gpu::BindingResource::TextureView(view),
-            },
-            gpu::BindGroupEntry {
-                binding: 1,
-                resource: sampler.map_or(
-                    gpu::BindingResource::TextureView(view),
-                    gpu::BindingResource::Sampler,
-                ),
-            },
-        ];
         device.create_bind_group(&gpu::BindGroupDescriptor {
             label: None,
             layout: &self.0.get_bind_group_layout(0),
-            entries: &entries[..1 + usize::from(sampler.is_some())],
+            entries: &[
+                gpu::BindGroupEntry {
+                    binding: 0,
+                    resource: gpu::BindingResource::TextureView(view),
+                },
+                input,
+            ],
         })
     }
 
@@ -91,7 +91,12 @@ pub struct Composite {
 }
 
 impl Composite {
-    pub fn new(device: &gpu::Device, size: (u32, u32), output: gpu::TextureFormat) -> Self {
+    pub fn new(
+        device: &gpu::Device,
+        size: (u32, u32),
+        output: gpu::TextureFormat,
+        frame: &gpu::Buffer,
+    ) -> Self {
         let view = device
             .create_texture(&gpu::TextureDescriptor {
                 label: Some("linear blend"),
@@ -110,7 +115,7 @@ impl Composite {
             })
             .create_view(&Default::default());
         let pipeline = Fullscreen::new(device, output, "resolve");
-        let bind = pipeline.bind(device, &view, None);
+        let bind = pipeline.bind(device, &view, crate::pipeline::buffer(2, frame));
         Self {
             view,
             pipeline,

@@ -119,6 +119,7 @@ pub fn cull_pipeline(device: &gpu::Device, entry: &str) -> gpu::ComputePipeline 
         label: Some("cull"),
         source: gpu::ShaderSource::Wgsl(
             concat!(
+                include_str!("shaders/frame.wgsl"),
                 include_str!("shaders/common.wgsl"),
                 include_str!("shaders/cull.wgsl")
             )
@@ -281,6 +282,7 @@ impl DrawPipelines {
         environment: bool,
     ) -> Self {
         let source = concat!(
+            include_str!("shaders/frame.wgsl"),
             include_str!("shaders/common.wgsl"),
             include_str!("shaders/cluster.wgsl"),
             include_str!("shaders/draw.wgsl")

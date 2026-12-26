@@ -29,6 +29,13 @@ Tarayıcıda darboğaz çizim komutu sayısıdır: komut başına ~0,17 µs, 200
 - Arka plan opaklardan sonra uzak düzlemde çizilir, kapanan pikselde iş olmaz. three.js'in küresiyle aynı yön hesabı.
 - Süzülmüş iki harita saklanır; üçüncüsü en eskiyi çıkarır.
 
+## Ton eşleme (v0.6)
+- three.js r188'in altı eğrisi (`frame.wgsl`). three.js WebGPU sahneyi hep ara dokuya çizip ekran geçişinde dönüştürür. rustgen opak karede eğriyi parça gölgelendiricisinde uygular, ara doku ve geçiş yok.
+- Saydam yüzey varsa karışım doğrusal ışıkta yapılmalıdır; o karede zaten var olan ekran geçişi eğriyi uygular.
+- Eğri ve pozlama uniform'dadır, çeşit üretmez: değişince derleme de kayıt da yok.
+- Arka plan rengi temizleme değeridir, gölgelendiriciden geçmez; aynı eğriyi CPU'da `ToneMapping::apply` uygular. İki kopyanın eşliği `tests/tone.rs`'te, three.js'le eşliği `tone.rs`'teki piksel tablosunda sınanır.
+- Işık f16'nın en büyük değerine kenetlenir; sonsuz, eğrilerde NaN (siyah nokta) üretirdi.
+
 ## Sınırlar
 README'deki listeye bak. Örnekli yolda aynı geometrinin örnek sırası atomiktir: aynı geometrinin tam çakışan opak örnekleri titreyebilir. Kümeli yolda sıra sabittir.
 

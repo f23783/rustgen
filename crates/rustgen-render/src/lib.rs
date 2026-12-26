@@ -15,7 +15,7 @@ mod transparent;
 use buffers::{Buffers, Frame, Upload};
 use cache::SceneCache;
 use pipeline::{Bindings, Pipelines};
-use rustgen_core::{PerspectiveCamera, Scene};
+use rustgen_core::{PerspectiveCamera, Scene, ToneMapping};
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 use wgpu::{
@@ -55,6 +55,10 @@ pub enum Clustering {
 }
 
 pub struct Renderer {
+    /// Brightness curve for the whole image, background included. Free to change every frame.
+    pub tone_mapping: ToneMapping,
+    /// Light multiplier before the curve. Ignored by [`ToneMapping::None`], as in three.js.
+    pub exposure: f32,
     cluster_cull: Option<clustered::Cull>,
     device: gpu::Device,
     queue: gpu::Queue,
@@ -82,7 +86,15 @@ pub fn required_limits(adapter: &gpu::Adapter) -> gpu::Limits {
     }
 }
 
-fn clear_color(color: glam::Vec3, encode: bool) -> gpu::Color {
+/// What a half-float target keeps of a color, like `encode_color` in common.wgsl.
+fn stored(color: glam::Vec3) -> glam::Vec3 {
+    let c = color.clamp(glam::Vec3::ZERO, glam::Vec3::splat(65504.0));
+    // Veltkamp split: rounds to the 11 significant bits of a half.
+    let wide = c * 8193.0;
+    wide - (wide - c)
+}
+
+fn clear_color(linear: glam::Vec3, encode: bool) -> gpu::Color {
     let convert = |v: f32| {
         f64::from(if !encode {
             v
@@ -93,9 +105,9 @@ fn clear_color(color: glam::Vec3, encode: bool) -> gpu::Color {
         })
     };
     gpu::Color {
-        r: convert(color.x),
-        g: convert(color.y),
-        b: convert(color.z),
+        r: convert(linear.x),
+        g: convert(linear.y),
+        b: convert(linear.z),
         a: 1.0,
     }
 }
@@ -116,6 +128,8 @@ impl Renderer {
         let buffers = Buffers::new(&device);
         let bindings = pipelines.bind(&device, &buffers, None, None);
         Self {
+            tone_mapping: ToneMapping::None,
+            exposure: 1.0,
             device,
             queue,
             format,
@@ -187,7 +201,7 @@ impl Renderer {
         &self,
         encoder: &mut gpu::CommandEncoder,
         target: &gpu::TextureView,
-        background: glam::Vec3,
+        background: gpu::Color,
     ) {
         let mut pass = encoder.begin_render_pass(&gpu::RenderPassDescriptor {
             label: Some("draw"),
@@ -196,7 +210,7 @@ impl Renderer {
                 depth_slice: None,
                 resolve_target: None,
                 ops: gpu::Operations {
-                    load: gpu::LoadOp::Clear(clear_color(background, self.encode_srgb())),
+                    load: gpu::LoadOp::Clear(background),
                     store: gpu::StoreOp::Store,
                 },
             })],
@@ -248,10 +262,6 @@ impl Renderer {
         }
     }
 
-    fn encode_srgb(&self) -> bool {
-        self.cache.layout.transparent.is_empty() && !self.format.has_srgb_suffix()
-    }
-
     /// Call scene.update() before submitting each frame.
     pub fn render(
         &mut self,
@@ -272,8 +282,9 @@ impl Renderer {
                 .sync(scene, &mut self.buffers, &self.pipelines.maps, &mut upload);
         let blend = !self.cache.layout.transparent.is_empty();
         let format = if blend {
-            self.composite
-                .get_or_insert_with(|| fullscreen::Composite::new(&self.device, size, self.format));
+            self.composite.get_or_insert_with(|| {
+                fullscreen::Composite::new(&self.device, size, self.format, &self.buffers.frame)
+            });
             gpu::TextureFormat::Rgba16Float
         } else {
             self.format
@@ -346,14 +357,19 @@ impl Renderer {
         for run in &self.transparent.runs {
             pipelines.ensure(&self.device, run.class.variant, run.back, format, None);
         }
+        let encode_srgb = !self.format.has_srgb_suffix();
         let frame = Frame {
             view: camera.view().to_cols_array_2d(),
             projection: camera.projection().to_cols_array_2d(),
             planes: camera.frustum().0.map(|p| p.to_array()),
             nodes: scene.len() as u32,
             light_count: scene.lights.len() as u32,
-            encode_srgb: self.encode_srgb().into(),
+            encode_srgb: encode_srgb.into(),
             material_count: scene.materials().len() as u32,
+            direct: (!blend).into(),
+            tone_mapping: self.tone_mapping as u32,
+            exposure: self.exposure,
+            padding: 0,
         };
         self.queue
             .write_buffer(&self.buffers.frame, 0, bytemuck::bytes_of(&frame));
@@ -367,10 +383,17 @@ impl Renderer {
         }
         if blend {
             let composite = self.composite.as_ref().unwrap();
-            self.draw(&mut encoder, &composite.view, scene.background);
+            self.draw(
+                &mut encoder,
+                &composite.view,
+                clear_color(stored(scene.background), false),
+            );
             composite.resolve(&mut encoder, target);
         } else {
-            self.draw(&mut encoder, target, scene.background);
+            let background = self
+                .tone_mapping
+                .apply(stored(scene.background), self.exposure);
+            self.draw(&mut encoder, target, clear_color(background, encode_srgb));
         }
         self.queue.submit([encoder.finish()]);
         FrameStats {
@@ -452,6 +475,18 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::dispatch_size;
+    #[test]
+    fn stored_colors_are_half_floats() {
+        use rustgen_core::environment::{half, unhalf};
+        for i in 0..100_000 {
+            // Down to the smallest normal half.
+            let v = 6.2e-5 * 1.0002f32.powi(i);
+            let got = super::stored(glam::Vec3::splat(v)).x;
+            assert_eq!(unhalf(half(got)), got, "{v}");
+            assert!((got - v.min(65504.0)).abs() <= v / 2048.0, "{v}: {got}");
+        }
+        assert_eq!(super::stored(glam::Vec3::splat(-1.0)), glam::Vec3::ZERO);
+    }
     #[test]
     fn dispatch_covers_row_boundary() {
         for nodes in [1, 64, 65, 65535 * 64, 65535 * 64 + 1, 100_000_000] {

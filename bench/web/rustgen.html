@@ -11,6 +11,7 @@ try {
   const app = await m.App.create(c, data, side, new Uint32Array(S.COLORS), new Float32Array(S.ROUGH), new Float32Array(S.METAL), mode === 'dynamic');
   const en = S.ENV(q); if (en) app.environment(new Uint8Array(await (await fetch('/cevre.hdr')).arrayBuffer()), new Float32Array(en.light), new Float32Array(en.back));
   const sh = S.SHADOW(q, side * .87); if (sh) app.shadow(new Float32Array(sh.sun ?? []), new Float32Array(sh.point ?? []));
+  const tone = S.TONE(q); if (tone) app.tone(...tone);
   const draw = t => { const p = S.cameraAt(t, side); app.draw(t, p[0], p[1], p[2]); };
   const r = await S.measure(draw, S.fence(dev), t00, c);
   if (window.GPUERR) throw Error('GPU doğrulama hatası: ' + window.GPUERR);

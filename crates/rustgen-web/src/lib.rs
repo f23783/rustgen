@@ -2,7 +2,7 @@
 #![cfg(target_arch = "wasm32")]
 use rustgen_core::{
     Backdrop, Environment, EnvironmentMap, Geometry, Light, Material, NodeId, PerspectiveCamera,
-    Scene, Shadow, Transform,
+    Scene, Shadow, ToneMapping, Transform,
     glam::{Quat, Vec3},
     material::hex,
 };
@@ -174,6 +174,14 @@ impl Stage {
         }
     }
 
+    /// `mode`: three.js ton eşleme sabiti.
+    fn tone(&mut self, mode: u32, exposure: f32) -> Result<(), JsError> {
+        self.renderer.tone_mapping =
+            ToneMapping::from_three(mode).ok_or_else(|| JsError::new("bilinmeyen ton eşleme"))?;
+        self.renderer.exposure = exposure;
+        Ok(())
+    }
+
     fn draw(&mut self, eye: Vec3) -> Result<(), JsError> {
         self.scene.update();
         self.camera.position = eye;
@@ -278,6 +286,9 @@ impl App {
     pub fn environment(&mut self, hdr: &[u8], light: &[f32], back: &[f32]) -> Result<(), JsError> {
         self.stage.environment(hdr, light, back)
     }
+    pub fn tone(&mut self, mode: u32, exposure: f32) -> Result<(), JsError> {
+        self.stage.tone(mode, exposure)
+    }
     /// Kaç karede harita süzüldü; 1 beklenir.
     #[wasm_bindgen(getter)]
     pub fn filtered(&self) -> u32 {
@@ -360,6 +371,9 @@ impl Model {
 
     pub fn environment(&mut self, hdr: &[u8], light: &[f32], back: &[f32]) -> Result<(), JsError> {
         self.stage.environment(hdr, light, back)
+    }
+    pub fn tone(&mut self, mode: u32, exposure: f32) -> Result<(), JsError> {
+        self.stage.tone(mode, exposure)
     }
     /// Kaç karede harita süzüldü; 1 beklenir.
     #[wasm_bindgen(getter)]
