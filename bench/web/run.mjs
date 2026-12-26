@@ -1,6 +1,6 @@
 // Kullanım: node run.mjs '<engine>:<mode>:<n | @model>[:gunes|nokta|ikisi[-tek]][:isik|arka|bulanik[-don]]' ... [--shot=dizin] [--hizli: yalnız görüntü, süreler güvenilmez]. Tek tarayıcı, ölçümler sırayla (GPU paylaşılırsa sayı bozulur).
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { spawn } from 'node:child_process';
-const root = import.meta.dirname, args = process.argv.slice(2), shot = args.find(a => a.startsWith('--shot='))?.slice(7), jobs = args.filter(a => !a.startsWith('--'));
+const root = import.meta.dirname, args = process.argv.slice(2), shot = args.find(a => a.startsWith('--shot='))?.slice(7), an = args.find(a => a.startsWith('--an='))?.slice(5), jobs = args.filter(a => !a.startsWith('--'));   // --an: görüntünün alındığı saniye
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
 const srv = http.createServer((q, s) => { const u = path.normalize(new URL(q.url, 'http://x').pathname), f = path.join(root, /\.(glb|hdr)$/.test(u) ? '../models' : '', u); fs.readFile(f, (e, b) => { s.writeHead(e ? 404 : 200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' }); s.end(b); }); }).listen(0, '127.0.0.1');
 await new Promise(r => srv.once('listening', r)); const port = srv.address().port, sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -19,7 +19,7 @@ try {
   console.error('GPU:', await ev(`(async()=>{const a=await navigator.gpu?.requestAdapter();const g=document.createElement('canvas').getContext('webgl2');const x=g?.getExtension('WEBGL_debug_renderer_info');return JSON.stringify({webgpu:a?.info?.vendor+' '+a?.info?.architecture+' '+a?.info?.description,features:a?[...a.features].filter(f=>/indirect|subgroup|timestamp/.test(f)):0,webgl:g?.getParameter(x.UNMASKED_RENDERER_WEBGL)})})()`));
   for (const j of jobs) {
     const [engine, mode, n, shadow = '', ortam = ''] = j.split(':'), model = n.startsWith('@') ? n.slice(1) : null, page = (model ? 'model-' : '') + (engine.startsWith('rustgen') ? 'rustgen.html' : 'three.html');
-    await cdp('Page.navigate', { url: `http://127.0.0.1:${port}/${page}?engine=${engine}&mode=${mode}&${model ? 'model=' + model : 'n=' + n}${shadow && '&shadow=' + shadow}${ortam && '&ortam=' + ortam}${args.includes('--hizli') ? '&hizli' : ''}` });
+    await cdp('Page.navigate', { url: `http://127.0.0.1:${port}/${page}?engine=${engine}&mode=${mode}&${model ? 'model=' + model : 'n=' + n}${shadow && '&shadow=' + shadow}${ortam && '&ortam=' + ortam}${args.includes('--hizli') ? '&hizli' : ''}${an ? '&an=' + an : ''}` });
     let r; for (let i = 0; i < 240 && !r; i++) { await sleep(250); r = await ev('window.RESULT && JSON.stringify(window.RESULT)'); }
     console.log(r ? (shadow ? r.replace('{', `{"shadow":"${shadow}",`) : r).replace('{', ortam ? `{"ortam":"${ortam}",` : '{') : JSON.stringify({ engine, mode, n, shadow, error: 'zaman aşımı 60 sn' }));
     if (shot) { const p = await cdp('Page.captureScreenshot', { format: 'png' }); fs.mkdirSync(shot, { recursive: true }); fs.writeFileSync(path.join(shot, `${engine}-${mode}-${n.replace('@', '')}${shadow && '-' + shadow}${ortam && '-' + ortam}.png`), Buffer.from(p.data, 'base64')); }

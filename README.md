@@ -35,6 +35,17 @@ Aynı sahneler, 1024×512 HDR harita hem aydınlatıyor hem arka planda. Bir kez
 | 2000 farklı geometri dönüyor | 0,38 / 1,7 | **0,45** / 1,6–1,7 | 0,54–0,55 / **1,2** | 5,3 / 11 | 13 / 14 |
 | 28 metal küre, durağan | – | **0,11** / 1,7 | – | 0,17 / **0,9** | 0,26 / 1,5 |
 
+### Gerçek model: DamagedHelmet
+Khronos'un deneme modeli (tek nesne, 15 bin üçgen, 5 JPEG doku), güneş gölgesi ve HDR haritayla. Beş açıda görüntü three.js WebGPU ile eş (ortalama fark ≤ 0,013/255), uyarı yok.
+
+| | rustgen | three.js WebGL | three.js WebGPU |
+|---|---|---|---|
+| durağan | 0,12 / 1,8–2,1 | **0,12 / 0,8** | 0,21–0,22 / 1,6 |
+| ilk kareye kadar | 530–610 ms | 420–510 ms | 430–590 ms |
+
+**Tek nesnede rustgen'in kazancı yok:** ekranda WebGL önde, açılış da daha hızlı değil. rustgen'in farkı nesne sayısı arttıkça çıkıyor.
+Model depoda değil (CC BY 4.0 ve CC BY-NC 4.0): [glTF-Sample-Assets](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/DamagedHelmet) içindeki `DamagedHelmet.glb`'yi `bench/models/` altına koy, sonra `node run.mjs rustgen:static:@DamagedHelmet:gunes:arka webgpu:static:@DamagedHelmet:gunes:arka --hizli --an=5 --shot=/tmp/x`.
+
 **Küçük ve gölgesiz sahnede ekrana ulaşan kare elle ayarlı WebGL'de daha hızlı.** Tarayıcıda WebGPU tuvalini sunmak tek başına ~2 ms; WebGL'de ~1 ms. rustgen'in kendi payı bunun içinde 0,4 ms.
 
 Okurken:

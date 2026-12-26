@@ -1,0 +1,9 @@
+{"ortam":"arka","shadow":"gunes","engine":"rustgen","mode":"static","model":"DamagedHelmet","cpu":0.035,"motor":0.121,"sunum":1.793,"sunumCpu":0.51,"samples":12453,"first":613.09,"draws":2,"shadowViews":0,"shadowDraws":1,"filtered":1,"uploaded":0,"visible":1,"warnings":[]}
+{"ortam":"arka","shadow":"gunes","engine":"webgl","mode":"static","model":"DamagedHelmet","cpu":0.03,"motor":0.117,"sunum":0.833,"sunumCpu":0.065,"samples":12786,"first":418.61,"meshes":1}
+{"ortam":"arka","shadow":"gunes","engine":"webgpu","mode":"static","model":"DamagedHelmet","cpu":0.13,"motor":0.219,"sunum":1.632,"sunumCpu":0.94,"samples":6855,"first":434.42,"meshes":1}
+{"ortam":"arka","shadow":"gunes","engine":"webgpu","mode":"static","model":"DamagedHelmet","cpu":0.125,"motor":0.214,"sunum":1.598,"sunumCpu":0.91,"samples":7021,"first":593.185,"meshes":1}
+{"ortam":"arka","shadow":"gunes","engine":"webgl","mode":"static","model":"DamagedHelmet","cpu":0.03,"motor":0.117,"sunum":0.766,"sunumCpu":0.06,"samples":12786,"first":510.14,"meshes":1}
+{"ortam":"arka","shadow":"gunes","engine":"rustgen","mode":"static","model":"DamagedHelmet","cpu":0.03,"motor":0.122,"sunum":2.107,"sunumCpu":0.7,"samples":12291,"first":527.985,"draws":2,"shadowViews":0,"shadowDraws":1,"filtered":1,"uploaded":0,"visible":1,"warnings":[]}
+{"ortam":"arka","shadow":"gunes","engine":"rustgen","mode":"dynamic","model":"DamagedHelmet","cpu":0.04,"motor":0.156,"sunum":2.121,"sunumCpu":0.67,"samples":9643,"first":598.715,"draws":2,"shadowViews":1,"shadowDraws":1,"filtered":1,"uploaded":288,"visible":1,"warnings":[]}
+{"ortam":"arka","shadow":"gunes","engine":"webgl","mode":"dynamic","model":"DamagedHelmet","cpu":0.03,"motor":0.112,"sunum":0.903,"sunumCpu":0.07,"samples":13423,"first":325.38,"meshes":1}
+{"ortam":"arka","shadow":"gunes","engine":"webgpu","mode":"dynamic","model":"DamagedHelmet","cpu":0.135,"motor":0.229,"sunum":2.129,"sunumCpu":1.33,"samples":6551,"first":390.99,"meshes":1}

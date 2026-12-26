@@ -37,7 +37,7 @@ export async function measure(draw, done, t00, canvas) {
   await run(quick ? 100 : 900, 8); const motor = await run(quick ? 100 : 1500, 12, cpu);
   swap = true; document.body.append(canvas); for (let i = 0; i < 20; i++) { await raf(); draw(k++ / 60); }
   const t0 = performance.now(), T = quick ? 60 : 1500; let n = 0; const scpu = []; while (performance.now() - t0 < T || n < 12) { await raf(); const a = performance.now(); draw(k++ / 60); scpu.push(performance.now() - a); n++; } await done(); const sunum = (performance.now() - t0) / n;
-  await raf(); draw(1); await done(); for (const c of [cpu, scpu]) c.sort((a, b) => a - b); const r = x => +x.toFixed(3);
+  await raf(); draw(+(new URLSearchParams(location.search).get('an') ?? 1)); await done(); for (const c of [cpu, scpu]) c.sort((a, b) => a - b); const r = x => +x.toFixed(3);
   return { cpu: r(cpu[cpu.length >> 1]), motor: r(motor), sunum: r(sunum), sunumCpu: r(scpu[scpu.length >> 1]), samples: cpu.length, first: r(first) };
 }
 // Model sahneleri: ışık, kamera ve dönüş iki motorda aynı formülden gelir. side: kameranın gezdiği uzay.
@@ -45,6 +45,7 @@ const orbit = t => [Math.sin(t * .5) * 3, 1, 11.5];
 export const MODEL = q => {
   const name = q.get('model'), k = +(name.match(/\d+$/)?.[0] ?? 0), side = Math.cbrt(k) * 3;
   if (k) return { name, side, ambient: .4, sun: 2.5, reach: side * .87, cam: t => cameraAt(t, side) };
+  if (name === 'DamagedHelmet') return { name, side: 0, ambient: 0, sun: 2, reach: 2, cam: t => [Math.sin(t * .6) * 2.4, .5, Math.cos(t * .6) * 2.4] };
   if (name === 'metal') return { name, side: 0, ambient: 0, sun: 1, reach: 9, cam: orbit };
   return name === 'golge' ? { name, side: 0, ambient: .35, sun: 2.2, reach: 9, cam: t => [Math.sin(t * .5) * 6, 5, 10] } : { name, side: 0, ambient: 1, sun: 2, reach: 8, cam: orbit };
 };
