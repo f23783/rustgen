@@ -52,6 +52,42 @@ impl EnvironmentMap {
     }
 }
 
+impl EnvironmentMap {
+    /// Kenarları `k` kat küçültür; her piksel kendi `k`×`k` bloğunun ortalamasıdır. O(piksel).
+    pub fn shrink(&self, k: u32) -> Self {
+        assert!(k > 0, "sıfır kat");
+        let (w, h) = (self.width.div_ceil(k), self.height.div_ceil(k));
+        let mut texels = Vec::with_capacity(w as usize * h as usize);
+        let mut sums = vec![([0f32; 4], 0f32); w as usize];
+        for rows in self.texels.chunks(self.width as usize * k as usize) {
+            sums.fill(([0.0; 4], 0.0));
+            for row in rows.chunks(self.width as usize) {
+                for (block, (sum, n)) in row.chunks(k as usize).zip(&mut sums) {
+                    for texel in block {
+                        for (sum, &v) in sum.iter_mut().zip(texel) {
+                            *sum += unhalf(v);
+                        }
+                    }
+                    *n += block.len() as f32;
+                }
+            }
+            texels.extend(sums.iter().map(|(sum, n)| sum.map(|v| half(v / n))));
+        }
+        Self::new(w, h, texels)
+    }
+}
+
+/// f16 bitlerinden f32; tam karşılığı vardır.
+pub fn unhalf(h: u16) -> f32 {
+    let (exponent, mantissa) = (u32::from(h >> 10 & 31), u32::from(h & 0x3ff));
+    let v = match exponent {
+        0 => mantissa as f32 * 2f32.powi(-24),
+        31 => f32::from_bits(0x7f80_0000 | mantissa << 13),
+        _ => f32::from_bits((exponent + 112) << 23 | mantissa << 13),
+    };
+    if h & 0x8000 == 0 { v } else { -v }
+}
+
 /// three.js `DataUtils.toHalfFloat`: ±65504'e kenetler, sıfıra doğru yuvarlar. NaN sıfır olur.
 pub fn half(v: f32) -> u16 {
     if v.is_nan() {

@@ -23,6 +23,12 @@ Tarayıcıda darboğaz çizim komutu sayısıdır: komut başına ~0,17 µs, 200
 - Her kümenin indeks yeri **sabittir**, elenen küme boş üçgen yazar. Atomik yer ayırma daha az üçgen çizdiriyordu ama eş derinlikte piksellerin kareden kareye değişmesine yol açıyordu.
 - `Renderer::set_clustering(Never | Always)` deneme ve hata ayıklama içindir.
 
+## Ortam haritası (v0.5)
+- three.js r188'in PMREM yöntemi: eşdikdörtgen → küp → pürüze göre süzülmüş mipler. GPU'da, harita ilk kullanıldığında bir kez.
+- Gölge ve ortam iki bağımsız bit; dört gölgelendirici çeşidinden yalnız kullanılan derlenir. Ortam yokken bağlama da okuma da yok.
+- Arka plan opaklardan sonra uzak düzlemde çizilir, kapanan pikselde iş olmaz. three.js'in küresiyle aynı yön hesabı.
+- Süzülmüş iki harita saklanır; üçüncüsü en eskiyi çıkarır.
+
 ## Sınırlar
 README'deki listeye bak. Örnekli yolda aynı geometrinin örnek sırası atomiktir: aynı geometrinin tam çakışan opak örnekleri titreyebilir. Kümeli yolda sıra sabittir.
 

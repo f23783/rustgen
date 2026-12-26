@@ -7,10 +7,11 @@ try {
   const m = await import(engine === 'rustgen-eski' ? './pkg-eski/rustgen_web.js' : './pkg/rustgen_web.js'); await m.default();
   const bytes = new Uint8Array(await (await fetch(`/${M.name}.glb`)).arrayBuffer()), t00 = performance.now(), c = document.createElement('canvas'); c.width = S.W; c.height = S.H;
   const app = await m.Model.create(c, bytes, M.side ? M.side * 3 : 100, M.ambient, M.sun, mode !== 'static');
+  const en = S.ENV(q); if (en) app.environment(new Uint8Array(await (await fetch('/cevre.hdr')).arrayBuffer()), new Float32Array(en.light), new Float32Array(en.back));
   const sh = S.SHADOW(q, M.reach); if (sh) app.shadow(new Float32Array(sh.sun ?? []), new Float32Array(sh.point ?? []));
   const draw = t => { const p = M.cam(t); app.draw(t, p[0], p[1], p[2]); };
   const r = await S.measure(draw, S.fence(dev), t00, c);
   if (window.GPUERR) throw Error('GPU doğrulama hatası: ' + window.GPUERR);
-  window.RESULT = { engine, mode, model: M.name, ...r, draws: app.draws, shadowViews: app.shadow_views, shadowDraws: app.shadow_draws, uploaded: app.uploaded, visible: await app.visible(), warnings: app.warnings };
+  window.RESULT = { engine, mode, model: M.name, ...r, draws: app.draws, shadowViews: app.shadow_views, shadowDraws: app.shadow_draws, filtered: app.filtered, uploaded: app.uploaded, visible: await app.visible(), warnings: app.warnings };
 } catch (e) { window.RESULT = { engine, mode, model: M.name, error: String(e.stack || e) }; }
 </script>

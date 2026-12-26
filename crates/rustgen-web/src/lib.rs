@@ -1,7 +1,8 @@
 //! Tarayıcı bağlayıcısı: `bench/web` sayfaları bunu yükler. Sahne verisi JS'ten gelir, böylece three.js ile birebir aynıdır.
 #![cfg(target_arch = "wasm32")]
 use rustgen_core::{
-    Geometry, Light, Material, NodeId, PerspectiveCamera, Scene, Shadow, Transform,
+    Backdrop, Environment, EnvironmentMap, Geometry, Light, Material, NodeId, PerspectiveCamera,
+    Scene, Shadow, Transform,
     glam::{Quat, Vec3},
     material::hex,
 };
@@ -24,6 +25,7 @@ struct Stage {
     draws: u32,
     shadow_views: u32,
     shadow_draws: u32,
+    filtered: u32,
     uploaded: f64,
 }
 
@@ -92,8 +94,35 @@ impl Stage {
             draws: 0,
             shadow_views: 0,
             shadow_draws: 0,
+            filtered: 0,
             uploaded: 0.0,
         })
+    }
+
+    /// `scene.js` içindeki `ENV` dizileri; boş `back` arka planı renk bırakır.
+    fn environment(&mut self, hdr: &[u8], light: &[f32], back: &[f32]) -> Result<(), JsError> {
+        let map = EnvironmentMap::from_hdr(hdr).map_err(err)?;
+        let map = self.scene.add_environment(map);
+        // three.js Euler 'XYZ'
+        let turn = |x, y, z| {
+            Quat::from_rotation_x(x) * Quat::from_rotation_y(y) * Quat::from_rotation_z(z)
+        };
+        if let &[intensity, x, y, z] = light {
+            self.scene.environment = Some(Environment {
+                map,
+                intensity,
+                rotation: turn(x, y, z),
+            });
+        }
+        if let &[intensity, x, y, z, blurriness] = back {
+            self.scene.backdrop = Some(Backdrop {
+                map,
+                intensity,
+                rotation: turn(x, y, z),
+                blurriness,
+            });
+        }
+        Ok(())
     }
 
     /// `scene.js` içindeki `SHADOW` dizileri; boş dizi o ışığın gölgesini açmaz.
@@ -165,6 +194,7 @@ impl Stage {
         self.queue.present(frame);
         (self.draws, self.uploaded) = (s.draw_calls, s.uploaded_bytes as f64);
         (self.shadow_views, self.shadow_draws) = (s.shadow_views, s.shadow_draws);
+        self.filtered += u32::from(s.environment_filtered);
         Ok(())
     }
 }
@@ -245,6 +275,14 @@ impl App {
         self.stage.draw(Vec3::new(x, y, z))
     }
 
+    pub fn environment(&mut self, hdr: &[u8], light: &[f32], back: &[f32]) -> Result<(), JsError> {
+        self.stage.environment(hdr, light, back)
+    }
+    /// Kaç karede harita süzüldü; 1 beklenir.
+    #[wasm_bindgen(getter)]
+    pub fn filtered(&self) -> u32 {
+        self.stage.filtered
+    }
     pub fn shadow(&mut self, sun: &[f32], point: &[f32]) {
         self.stage.shadow(&self.ids, sun, point);
     }
@@ -320,6 +358,14 @@ impl Model {
         self.stage.draw(Vec3::new(x, y, z))
     }
 
+    pub fn environment(&mut self, hdr: &[u8], light: &[f32], back: &[f32]) -> Result<(), JsError> {
+        self.stage.environment(hdr, light, back)
+    }
+    /// Kaç karede harita süzüldü; 1 beklenir.
+    #[wasm_bindgen(getter)]
+    pub fn filtered(&self) -> u32 {
+        self.stage.filtered
+    }
     pub fn shadow(&mut self, sun: &[f32], point: &[f32]) {
         self.stage.shadow(&self.ids, sun, point);
     }

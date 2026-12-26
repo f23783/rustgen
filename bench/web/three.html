@@ -1,5 +1,5 @@
 <!doctype html><meta charset=utf-8><style>body{margin:0;background:#000}</style>
-<script type=importmap>{"imports":{"three":"/node_modules/three/build/three.module.js","three/webgpu":"/node_modules/three/build/three.webgpu.js"}}</script>
+<script type=importmap>{"imports":{"three":"/node_modules/three/build/three.module.js","three/webgpu":"/node_modules/three/build/three.webgpu.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
 <script type=module>
 import * as S from './scene.js';
 const q = new URLSearchParams(location.search), n = +q.get('n'), mode = q.get('mode'), engine = q.get('engine');
@@ -12,7 +12,7 @@ try {
   if (gpu) r.frameAutoUpdate = false;   // döngü rAF'tan hızlı çizer; kare numarası her çizimde artmazsa gölge atlanır
   if (gpu && !r.backend.isWebGPUBackend) throw Error('WebGPU yok, WebGL yedeğine düştü');
   r.setSize(S.W, S.H);
-  const { data, side } = S.objects(n), scene = new T.Scene(); scene.background = new T.Color(0x101418);
+  const { data, side } = S.objects(n), scene = new T.Scene(); scene.background = new T.Color(0x101418); await S.threeEnv(T, scene, S.ENV(q));
   const cam = new T.PerspectiveCamera(60, S.W / S.H, .1, side * 3);
   scene.add(new T.AmbientLight(0xffffff, .4)); const sun = new T.DirectionalLight(0xffffff, 2.5); sun.position.set(3, 5, 2); scene.add(sun);
   const geos = [new T.BoxGeometry(1, 1, 1), new T.SphereGeometry(.6, 16, 12), new T.ConeGeometry(.6, 1.2, 16), new T.TorusGeometry(.5, .2, 8, 16)];

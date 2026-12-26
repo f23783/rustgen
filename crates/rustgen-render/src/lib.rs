@@ -4,6 +4,7 @@ mod bundle;
 mod cache;
 mod cluster;
 mod clustered;
+mod environment;
 mod fullscreen;
 mod layout;
 mod pipeline;
@@ -34,6 +35,8 @@ pub struct FrameStats {
     pub shadow_draws: u32,
     /// A new opaque/masked render bundle was recorded this frame.
     pub bundle_recorded: bool,
+    /// Built a prefiltered lighting map this frame.
+    pub environment_filtered: bool,
     /// Scene data sent to the GPU, excluding the fixed frame uniform and GPU copies.
     pub uploaded_bytes: u64,
     pub nodes: u32,
@@ -64,6 +67,7 @@ pub struct Renderer {
     buffers: Buffers,
     cache: SceneCache,
     shadows: Option<shadow::Shadows>,
+    environments: Option<Box<environment::Environments>>,
     depth: Option<gpu::TextureView>,
     size: (u32, u32),
 }
@@ -110,7 +114,7 @@ impl Renderer {
     pub fn new(device: gpu::Device, queue: gpu::Queue, format: gpu::TextureFormat) -> Self {
         let pipelines = Pipelines::new(&device, &queue);
         let buffers = Buffers::new(&device);
-        let bindings = pipelines.bind(&device, &buffers, None);
+        let bindings = pipelines.bind(&device, &buffers, None, None);
         Self {
             device,
             queue,
@@ -124,6 +128,7 @@ impl Renderer {
             buffers,
             cache: SceneCache::default(),
             shadows: None,
+            environments: None,
             depth: None,
             size: (0, 0),
         }
@@ -208,14 +213,13 @@ impl Renderer {
         if let Some(bundle) = &self.opaque.bundle {
             pass.execute_bundles([bundle]);
         }
+        if let Some(sky) = self.environments.as_ref().and_then(|e| e.sky()) {
+            pass.execute_bundles([sky]);
+        }
         if self.transparent.runs.is_empty() {
             return;
         }
-        let pipelines = if self.shadows.is_some() {
-            self.pipelines.shadowed.as_ref().unwrap()
-        } else {
-            &self.pipelines.plain
-        };
+        let pipelines = self.pipelines.current();
         let b = &self.buffers;
         pass.set_bind_group(0, &self.bindings.draw, &[]);
         pass.set_vertex_buffer(0, b.vertices.slice(..));
@@ -284,9 +288,6 @@ impl Renderer {
         );
         upload.rebind |= self.cache.has_shadows != self.shadows.is_some();
         if self.cache.has_shadows {
-            self.pipelines.shadowed.get_or_insert_with(|| {
-                pipeline::DrawPipelines::new(&self.device, &self.pipelines.maps, true)
-            });
             self.shadows
                 .get_or_insert_with(|| shadow::Shadows::new(&self.device))
                 .sync(
@@ -301,6 +302,14 @@ impl Renderer {
             self.shadows = None;
             self.cache.clusters.shadow = None;
         }
+        if (scene.environment.is_some() || scene.backdrop.is_some()) && self.environments.is_none()
+        {
+            self.environments = Some(Box::new(environment::Environments::new(&self.device)));
+        }
+        let environment_filtered = self
+            .environments
+            .as_mut()
+            .is_some_and(|e| e.sync(scene, &mut upload, format, &self.buffers.frame));
         if changes.refresh || upload.rebind {
             self.cluster_cull = self.cache.clusters.main.as_ref().map(|batch| {
                 self.cache.clusters.bind(
@@ -312,17 +321,19 @@ impl Renderer {
             });
         }
         if upload.rebind {
+            self.pipelines.select(
+                &self.device,
+                self.shadows.is_some(),
+                scene.environment.is_some(),
+            );
             self.bindings = self.pipelines.bind(
                 &self.device,
                 &self.buffers,
                 self.shadows.as_ref().map(|s| &s.sampling),
+                self.environments.as_ref().and_then(|e| e.lighting.as_ref()),
             );
         }
-        let pipelines = if self.shadows.is_some() {
-            self.pipelines.shadowed.as_mut().unwrap()
-        } else {
-            &mut self.pipelines.plain
-        };
+        let pipelines = self.pipelines.current_mut();
         let bundle_recorded = (changes.refresh || upload.rebind)
             && self.opaque.update(
                 &self.device,
@@ -370,7 +381,9 @@ impl Renderer {
                     .main
                     .as_ref()
                     .map_or(0, |b| b.keys.len())
-                + self.transparent.runs.len()) as u32,
+                + self.transparent.runs.len()
+                + usize::from(scene.backdrop.is_some())) as u32,
+            environment_filtered,
             bundle_recorded,
             shadow_views,
             shadow_draws,

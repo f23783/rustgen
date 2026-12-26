@@ -9,10 +9,11 @@ try {
   const t00 = performance.now(), c = document.createElement('canvas'); c.width = S.W; c.height = S.H;
   const { data, side } = S.objects(n);
   const app = await m.App.create(c, data, side, new Uint32Array(S.COLORS), new Float32Array(S.ROUGH), new Float32Array(S.METAL), mode === 'dynamic');
+  const en = S.ENV(q); if (en) app.environment(new Uint8Array(await (await fetch('/cevre.hdr')).arrayBuffer()), new Float32Array(en.light), new Float32Array(en.back));
   const sh = S.SHADOW(q, side * .87); if (sh) app.shadow(new Float32Array(sh.sun ?? []), new Float32Array(sh.point ?? []));
   const draw = t => { const p = S.cameraAt(t, side); app.draw(t, p[0], p[1], p[2]); };
   const r = await S.measure(draw, S.fence(dev), t00, c);
   if (window.GPUERR) throw Error('GPU doğrulama hatası: ' + window.GPUERR);
-  window.RESULT = { engine, mode, n, ...r, draws: app.draws, shadowViews: app.shadow_views, shadowDraws: app.shadow_draws, uploaded: app.uploaded, visible: await app.visible(), adapter: dev.adapterInfo?.vendor + ' ' + dev.adapterInfo?.architecture };
+  window.RESULT = { engine, mode, n, ...r, draws: app.draws, shadowViews: app.shadow_views, shadowDraws: app.shadow_draws, filtered: app.filtered, uploaded: app.uploaded, visible: await app.visible(), adapter: dev.adapterInfo?.vendor + ' ' + dev.adapterInfo?.architecture };
 } catch (e) { window.RESULT = { engine, mode, n, error: String(e.stack || e) }; }
 </script>

@@ -1,0 +1,13 @@
+{"engine":"rustgen","mode":"dynamic","model":"muze-2000","cpu":0.125,"motor":0.384,"sunum":1.667,"sunumCpu":1.13,"samples":3910,"first":528.58,"draws":1,"shadowViews":0,"shadowDraws":0,"filtered":0,"uploaded":96000,"visible":854,"warnings":[]}
+{"engine":"rustgen-eski","mode":"dynamic","model":"muze-2000","cpu":0.125,"motor":0.384,"sunum":1.67,"sunumCpu":1.135,"samples":3907,"first":471.51,"draws":1,"shadowViews":0,"shadowDraws":0,"uploaded":96000,"visible":854,"warnings":[]}
+{"ortam":"arka","engine":"rustgen","mode":"dynamic","model":"muze-2000","cpu":0.13,"motor":0.446,"sunum":1.611,"sunumCpu":1.11,"samples":3368,"first":625.68,"draws":2,"shadowViews":0,"shadowDraws":0,"filtered":1,"uploaded":96000,"visible":854,"warnings":[]}
+{"ortam":"arka","engine":"webgl-nosort-batched","mode":"dynamic","model":"muze-2000","cpu":0.44,"motor":0.539,"sunum":1.211,"sunumCpu":0.65,"samples":2786,"first":432.365,"meshes":2000}
+{"ortam":"arka","engine":"webgpu-batched","mode":"dynamic","model":"muze-2000","cpu":0.61,"motor":0.701,"sunum":1.811,"sunumCpu":1.05,"samples":2144,"first":565.315,"meshes":2000}
+{"ortam":"arka","engine":"webgl","mode":"dynamic","model":"muze-2000","cpu":5.115,"motor":5.271,"sunum":10.948,"sunumCpu":6.505,"samples":285,"first":412.025,"meshes":2000}
+{"ortam":"arka","engine":"webgpu","mode":"dynamic","model":"muze-2000","cpu":12.71,"motor":13.145,"sunum":14.286,"sunumCpu":13.025,"samples":115,"first":535.94,"meshes":2000}
+{"ortam":"arka","engine":"rustgen","mode":"dynamic","model":"muze-2000","cpu":0.125,"motor":0.447,"sunum":1.723,"sunumCpu":1.17,"samples":3361,"first":432.645,"draws":2,"shadowViews":0,"shadowDraws":0,"filtered":1,"uploaded":96000,"visible":854,"warnings":[]}
+{"ortam":"arka","engine":"webgl-nosort-batched","mode":"dynamic","model":"muze-2000","cpu":0.455,"motor":0.551,"sunum":1.254,"sunumCpu":0.68,"samples":2724,"first":434.275,"meshes":2000}
+{"ortam":"arka","engine":"rustgen","mode":"static","model":"metal","cpu":0.035,"motor":0.113,"sunum":1.686,"sunumCpu":0.555,"samples":13261,"first":326.35,"draws":33,"shadowViews":0,"shadowDraws":0,"filtered":1,"uploaded":4,"visible":32,"warnings":[]}
+{"ortam":"arka","engine":"webgl","mode":"static","model":"metal","cpu":0.105,"motor":0.166,"sunum":0.915,"sunumCpu":0.28,"samples":9021,"first":389.385,"meshes":32}
+{"ortam":"arka","engine":"webgpu","mode":"static","model":"metal","cpu":0.19,"motor":0.262,"sunum":1.498,"sunumCpu":0.825,"samples":5732,"first":367.265,"meshes":32}
+{"ortam":"bulanik","engine":"rustgen","mode":"static","model":"metal","cpu":0.035,"motor":0.12,"sunum":1.728,"sunumCpu":0.565,"samples":12577,"first":172.495,"draws":33,"shadowViews":0,"shadowDraws":0,"filtered":1,"uploaded":4,"visible":32,"warnings":[]}

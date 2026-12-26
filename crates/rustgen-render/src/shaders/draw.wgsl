@@ -196,14 +196,7 @@ fn output_color(linear: vec3f, alpha: f32, id: u32) -> vec4f {
         if cutoff > 0.0 && alpha <= cutoff { discard; }
     }
     let a = select(1.0, alpha, blend);
-    // WebGPURenderer uses a HalfFloatType framebuffer before its sRGB pass.
-    let c = max(linear, vec3f(0.0));
-    let rgb = vec3f(unpack2x16float(pack2x16float(c.rg)), unpack2x16float(pack2x16float(c.bb)).x);
-    if frame.encode_srgb != 0u {
-        let high = 1.055 * pow(rgb, vec3f(0.41666)) - 0.055;
-        return vec4f(select(high, 12.92 * rgb, rgb <= vec3f(0.0031308)), a);
-    }
-    return vec4f(rgb, a);
+    return encode_color(linear, a);
 }
 
 @fragment
@@ -330,8 +323,13 @@ fn light_surface(input: Varyings, front: bool, s: Surface) -> vec4f {
     // AmbientLightNode supplies both irradiance and radiance (irradiance / pi).
     let dielectric_total = scattering(dielectric, dfg);
     let total = mix(dielectric_total, scattering(m.color, dfg), m.metalness);
-    var indirect_diffuse = ambient * diffuse * (1.0 - dielectric_total);
-    var indirect_specular = ambient / 3.141592653589793 * total;
+    var irradiance = ambient;
+    var radiance = ambient / 3.141592653589793;
+    // @environment let reflected = normalize(mix(reflect(-v,n),n,a2));
+    // @environment radiance += environment_light(reflected,roughness)*environment.intensity;
+    // @environment irradiance += environment_light(n,1.0)*3.141592653589793*environment.intensity;
+    var indirect_diffuse = irradiance * diffuse * (1.0 - dielectric_total);
+    var indirect_specular = radiance * total;
     if has_ao {
         let so = saturate(s.ao + pow(nv+s.ao, exp2(-16.0*roughness-1.0)) - 1.0);
         indirect_diffuse *= multi_bounce(s.ao, m.color*(1.0-m.metalness));

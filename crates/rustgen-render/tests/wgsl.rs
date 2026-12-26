@@ -22,6 +22,23 @@ fn validate_with(source: &str, caps: Capabilities) {
                     && !usage[*handle].is_empty()
             })
             .count();
+        let mut textures = 0;
+        let mut samplers = 0;
+        for (handle, var) in module.global_variables.iter() {
+            if usage[handle].is_empty() {
+                continue;
+            }
+            match module.types[var.ty].inner {
+                wgpu::naga::TypeInner::Image { .. } => textures += 1,
+                wgpu::naga::TypeInner::Sampler { .. } => samplers += 1,
+                _ => {}
+            }
+        }
+        assert!(
+            textures <= 16 && samplers <= 16,
+            "{} uses {textures} textures, {samplers} samplers",
+            entry.name
+        );
         assert!(count <= 8, "{} uses {count} storage buffers", entry.name);
     }
 }
@@ -67,4 +84,25 @@ fn shadow_receivers() {
     .replace("// @shadow ", "")
         + include_str!("../src/shaders/receive.wgsl");
     validate_with(&source, Capabilities::CUBE_ARRAY_TEXTURES);
+}
+
+#[test]
+fn environments() {
+    validate(include_str!("../src/shaders/filter.wgsl"));
+    validate(concat!(
+        include_str!("../src/shaders/common.wgsl"),
+        include_str!("../src/shaders/backdrop.wgsl")
+    ));
+    let source = concat!(
+        include_str!("../src/shaders/common.wgsl"),
+        include_str!("../src/shaders/cluster.wgsl"),
+        include_str!("../src/shaders/draw.wgsl")
+    )
+    .replace("// @environment ", "")
+        + include_str!("../src/shaders/environment.wgsl");
+    validate(&source);
+    validate_with(
+        &(source.replace("// @shadow ", "") + include_str!("../src/shaders/receive.wgsl")),
+        Capabilities::CUBE_ARRAY_TEXTURES,
+    );
 }

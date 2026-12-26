@@ -11,8 +11,8 @@ use wgpu::{self as gpu, ShaderStages as Stage, util::DeviceExt};
 pub struct Pipelines {
     pub cull: gpu::ComputePipeline,
     pub maps: gpu::BindGroupLayout,
-    pub plain: DrawPipelines,
-    pub shadowed: Option<DrawPipelines>,
+    variants: [Option<DrawPipelines>; 4],
+    active: usize,
     dfg: gpu::TextureView,
     sampler: gpu::Sampler,
 }
@@ -29,7 +29,7 @@ pub struct Bindings {
     pub draw: gpu::BindGroup,
 }
 
-fn draw_layout(device: &gpu::Device, shadows: bool) -> gpu::BindGroupLayout {
+fn draw_layout(device: &gpu::Device, shadows: bool, environment: bool) -> gpu::BindGroupLayout {
     let entry = |binding, visibility, ty| gpu::BindGroupLayoutEntry {
         binding,
         visibility,
@@ -88,9 +88,29 @@ fn draw_layout(device: &gpu::Device, shadows: bool) -> gpu::BindGroupLayout {
             gpu::BindingType::Sampler(gpu::SamplerBindingType::Comparison),
         ),
     ];
+    let mut entries = entries[..if shadows { 11 } else { 7 }].to_vec();
+    if environment {
+        entries.extend([
+            entry(11, Stage::FRAGMENT, buffer(gpu::BufferBindingType::Uniform)),
+            entry(
+                12,
+                Stage::FRAGMENT,
+                gpu::BindingType::Texture {
+                    sample_type: gpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: gpu::TextureViewDimension::Cube,
+                    multisampled: false,
+                },
+            ),
+            entry(
+                13,
+                Stage::FRAGMENT,
+                gpu::BindingType::Sampler(gpu::SamplerBindingType::Filtering),
+            ),
+        ]);
+    }
     device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
         label: Some("draw"),
-        entries: if shadows { &entries } else { &entries[..7] },
+        entries: &entries,
     })
 }
 
@@ -149,15 +169,39 @@ impl Pipelines {
         });
         Self {
             cull: cull_pipeline(device, "cull"),
-            plain: DrawPipelines::new(device, &maps, false),
-            shadowed: None,
+            variants: [
+                Some(DrawPipelines::new(device, &maps, false, false)),
+                None,
+                None,
+                None,
+            ],
+            active: 0,
             maps,
             dfg,
             sampler,
         }
     }
 
-    pub fn bind(&self, device: &gpu::Device, b: &Buffers, sampling: Option<&Sampling>) -> Bindings {
+    pub fn select(&mut self, device: &gpu::Device, shadows: bool, environment: bool) {
+        self.active = usize::from(shadows) | (usize::from(environment) << 1);
+        self.variants[self.active]
+            .get_or_insert_with(|| DrawPipelines::new(device, &self.maps, shadows, environment));
+    }
+
+    pub fn current(&self) -> &DrawPipelines {
+        self.variants[self.active].as_ref().unwrap()
+    }
+    pub fn current_mut(&mut self) -> &mut DrawPipelines {
+        self.variants[self.active].as_mut().unwrap()
+    }
+
+    pub fn bind(
+        &self,
+        device: &gpu::Device,
+        b: &Buffers,
+        sampling: Option<&Sampling>,
+        environment: Option<&crate::environment::Lighting>,
+    ) -> Bindings {
         let cull = bind_cull(
             device,
             &self.cull,
@@ -180,12 +224,13 @@ impl Pipelines {
                 resource: gpu::BindingResource::Sampler(&self.sampler),
             },
         ];
-        let pipelines = if let Some(s) = sampling {
+        if let Some(s) = sampling {
             entries.extend(s.entries());
-            self.shadowed.as_ref().unwrap()
-        } else {
-            &self.plain
-        };
+        }
+        if let Some(e) = environment {
+            entries.extend(e.entries());
+        }
+        let pipelines = self.current();
         let draw = device.create_bind_group(&gpu::BindGroupDescriptor {
             label: Some("draw"),
             layout: &pipelines.draw_layout,
@@ -229,19 +274,30 @@ pub fn bind_cull(
 }
 
 impl DrawPipelines {
-    pub fn new(device: &gpu::Device, maps: &gpu::BindGroupLayout, shadows: bool) -> Self {
+    pub fn new(
+        device: &gpu::Device,
+        maps: &gpu::BindGroupLayout,
+        shadows: bool,
+        environment: bool,
+    ) -> Self {
         let source = concat!(
             include_str!("shaders/common.wgsl"),
             include_str!("shaders/cluster.wgsl"),
             include_str!("shaders/draw.wgsl")
         );
-        // WGSL has no conditional struct members. Enable the marked lines only
-        // for receivers, keeping the original vertex interface in plain scenes.
-        let source = if shadows {
-            (source.replace("// @shadow ", "") + include_str!("shaders/receive.wgsl")).into()
-        } else {
-            source.into()
-        };
+        let mut source = std::borrow::Cow::Borrowed(source);
+        for (enabled, marker, code) in [
+            (shadows, "// @shadow ", include_str!("shaders/receive.wgsl")),
+            (
+                environment,
+                "// @environment ",
+                include_str!("shaders/environment.wgsl"),
+            ),
+        ] {
+            if enabled {
+                source = (source.replace(marker, "") + code).into();
+            }
+        }
         let shader = device.create_shader_module(gpu::ShaderModuleDescriptor {
             label: Some("draw"),
             source: gpu::ShaderSource::Wgsl(source),
@@ -250,7 +306,7 @@ impl DrawPipelines {
             draw: HashMap::new(),
             maps: maps.clone(),
             shader,
-            draw_layout: draw_layout(device, shadows),
+            draw_layout: draw_layout(device, shadows, environment),
         }
     }
 

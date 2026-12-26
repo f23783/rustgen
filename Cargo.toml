@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/rustgen-core", "crates/rustgen-render", "crates/rustgen-gltf", "crates/rustgen-web"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/f23783/rustgen"

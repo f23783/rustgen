@@ -45,6 +45,7 @@ const orbit = t => [Math.sin(t * .5) * 3, 1, 11.5];
 export const MODEL = q => {
   const name = q.get('model'), k = +(name.match(/\d+$/)?.[0] ?? 0), side = Math.cbrt(k) * 3;
   if (k) return { name, side, ambient: .4, sun: 2.5, reach: side * .87, cam: t => cameraAt(t, side) };
+  if (name === 'metal') return { name, side: 0, ambient: 0, sun: 1, reach: 9, cam: orbit };
   return name === 'golge' ? { name, side: 0, ambient: .35, sun: 2.2, reach: 9, cam: t => [Math.sin(t * .5) * 6, 5, 10] } : { name, side: 0, ambient: 1, sun: 2, reach: 8, cam: orbit };
 };
 export const spin = (i, t) => t * (.5 + (i % 7) / 7);
@@ -62,4 +63,15 @@ export function threeShadow(T, r, scene, sun, meshes, cfg) {
   if (cfg.sun) { const R = cfg.sun[4], c = sun.shadow.camera; sun.position.set(3, 5, 2).normalize().multiplyScalar(2 * R); Object.assign(c, { left: -R, right: R, top: R, bottom: -R, near: R, far: 3 * R }); c.updateProjectionMatrix(); set(sun, cfg.sun); }
   if (cfg.point) { const [x, y, z, i, d, ...rest] = cfg.point, l = new T.PointLight(0xffffff, i, d); l.position.set(x, y, z); l.shadow.camera.near = rest[4]; l.shadow.camera.far = d; l.shadow.camera.updateProjectionMatrix(); set(l, rest); scene.add(l); }
   if (cfg.once) return () => { for (const l of lights) l.shadow.autoUpdate = false; };
+}
+// Ortam haritası: 'isik' yalnız aydınlatır, 'arka' arka planda da görünür, 'bulanik' arka planı bulanık; '-don' eki ikisini de döndürür.
+// light: [şiddet, x, y, z açıları (XYZ sırası)]; back: aynısı + bulanıklık
+export function ENV(q) {
+  const kind = q.get('ortam') ?? ''; if (!kind) return null; const rot = kind.endsWith('-don') ? [.3, 1.1, -.2] : [0, 0, 0];
+  return { light: [.8, ...rot], back: kind.startsWith('isik') ? [] : [1, ...rot, kind.startsWith('bulanik') ? .4 : 0] };
+}
+export async function threeEnv(T, scene, cfg) {
+  if (!cfg) return; const { HDRLoader } = await import('three/addons/loaders/HDRLoader.js'), t = await new HDRLoader().loadAsync('/cevre.hdr'); t.mapping = T.EquirectangularReflectionMapping;
+  const [i, ...r] = cfg.light; scene.environment = t; scene.environmentIntensity = i; scene.environmentRotation.set(...r);
+  if (cfg.back.length) { const [b, x, y, z, blur] = cfg.back; scene.background = t; scene.backgroundIntensity = b; scene.backgroundRotation.set(x, y, z); scene.backgroundBlurriness = blur; }
 }

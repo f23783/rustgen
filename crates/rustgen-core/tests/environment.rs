@@ -1,5 +1,8 @@
 #![allow(clippy::excessive_precision)] // half.in: JavaScript'in yazdığı basamaklar
-use rustgen_core::{EnvironmentMap, environment::half};
+use rustgen_core::{
+    EnvironmentMap,
+    environment::{half, unhalf},
+};
 
 // three.js r188 DataUtils.toHalfFloat ile üretilen değerler.
 #[test]
@@ -23,4 +26,20 @@ fn directions_follow_the_equirect_layout() {
     assert_eq!(f(4, 3), [false, true, false, false]);
     assert_eq!(f(0, 0), [true, false, true, false]);
     assert_eq!(map.texels.len(), 32);
+}
+
+#[test]
+fn unhalf_inverts_half_and_shrink_averages_blocks() {
+    for h in 0..=u16::MAX {
+        // Sonsuz ve NaN dışındaki her değer gidip gelir.
+        if h >> 10 & 31 != 31 {
+            assert_eq!(half(unhalf(h)), h);
+        }
+    }
+    assert_eq!(unhalf(0x7c00), f32::INFINITY);
+    let texels: Vec<_> = (0..15).map(|i| [half(i as f32); 4]).collect();
+    let small = EnvironmentMap::new(5, 3, texels).shrink(2);
+    assert_eq!((small.width, small.height), (3, 2));
+    let red: Vec<_> = small.texels.iter().map(|t| unhalf(t[0])).collect();
+    assert_eq!(red, [3.0, 5.0, 6.5, 10.5, 12.5, 14.0]);
 }

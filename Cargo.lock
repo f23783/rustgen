@@ -788,7 +788,7 @@ checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
 
 [[package]]
 name = "rustgen-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -796,7 +796,7 @@ dependencies = [
 
 [[package]]
 name = "rustgen-gltf"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64",
  "glam",
@@ -808,7 +808,7 @@ dependencies = [
 
 [[package]]
 name = "rustgen-render"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -820,7 +820,7 @@ dependencies = [
 
 [[package]]
 name = "rustgen-web"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "glam",
  "js-sys",
