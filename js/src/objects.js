@@ -16,16 +16,28 @@ export class Group extends Object3D {}
 Group.prototype.isGroup = true; Group.prototype.type = 'Group';
 
 export class Mesh extends Object3D {
-  constructor(geometry = new BufferGeometry(), material = new MeshBasicMaterial()) { super(); this._geometry = shape(geometry); this._material = check(material); this._used = null; this._shown = true; }
+  constructor(geometry = new BufferGeometry(), material = new MeshBasicMaterial()) { super(); this._geometry = shape(geometry); this._material = check(material); this._used = null; this._shown = true; this.updateMorphTargets(); }
   get geometry() { return this._geometry; }
   set geometry(v) { if (v !== this._geometry) { this._geometry = shape(v); this._bridge?.meshes.push(this); } }
   get material() { return this._material; }
   set material(v) { if (v !== this._material) { this._material = check(v); this._bridge?.meshes.push(this); } }
-  copy(source, recursive) { super.copy(source, recursive); this.geometry = source.geometry; this.material = source.material; return this; }
+  /** Düz dizi, three.js'teki gibi: yazılanı köprü her karede son gönderilenle karşılaştırır (`_sent`). */
+  get morphTargetInfluences() { return this._influences; }
+  set morphTargetInfluences(v) { this._influences = v; this._bridge?.morphs.add(this); }
+  /** Yüklenmiş geometri, hedefleri saymak için JS'e kopyalanmaz. */
+  updateMorphTargets() {
+    const g = this._geometry; if (g._data === undefined || g._opened) { ThreeMesh.prototype.updateMorphTargets.call(this); return; }
+    const n = g._data.morph_count(); if (n > 0) { this.morphTargetInfluences = Array(n).fill(0); this.morphTargetDictionary = Object.fromEntries(this._influences.map((_, i) => [i, i])); }
+  }
+  copy(source, recursive) {
+    super.copy(source, recursive); this.geometry = source.geometry; this.material = source.material;
+    if (source._influences !== undefined || this._influences !== undefined) { this.morphTargetInfluences = source._influences?.slice(); this.morphTargetDictionary = source.morphTargetDictionary && { ...source.morphTargetDictionary }; } return this;
+  }
 }
 function shape(geometry) { if (!geometry?.isBufferGeometry) throw TypeError('rustgen: Mesh bir BufferGeometry bekler'); return geometry; }
 function check(material) { if (!material?.isMeshBasicMaterial && !material?.isMeshStandardMaterial) throw TypeError(Array.isArray(material) ? 'rustgen: mesh başına tek malzeme desteklenir' : 'rustgen: Mesh, MeshStandardMaterial ya da MeshBasicMaterial bekler'); return material; }
 Mesh.prototype.isMesh = true; Mesh.prototype.type = 'Mesh';
+Object.assign(Mesh.prototype, { _influences: undefined, _sent: null, morphTargetDictionary: undefined });   // yalnız morph'lu mesh'te nesneye yazılır; her mesh'i büyütmek 50 bin nesnede ölçülür
 for (const name of ['raycast', '_computeIntersections', 'getVertexPosition', 'getVertexAttribute', 'intersectsFrustum']) Mesh.prototype[name] = ThreeMesh.prototype[name];
 
 export class Scene extends Object3D {

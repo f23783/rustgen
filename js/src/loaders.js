@@ -42,15 +42,18 @@ export class HDRLoader extends DataTextureLoader {
 
 /** glTF geometrisi. Köşeler wasm'da durur; `attributes` ancak okunursa JS'e kopyalanır ve o andan sonra düzenlenebilir. */
 class LoadedGeometry extends BufferGeometry {
-  constructor(data) { super(); this._data = data; }
+  constructor(data) { super(); this._data = data; this.morphTargetsRelative = data !== undefined && data.morph_count() > 0; }
   _open() {
     const d = this._data; if (d === undefined || this._opened) return; this._opened = true; const a = this._attributes, put = (k, v, n) => { a[k] = new BufferAttribute(v, n); };
-    put('position', d.position(), 3); put('normal', d.normal(), 3); put('uv', d.uv(), 2); if (d.extended()) { put('uv1', d.uv1(), 2); put('color', d.color(), 4); put('tangent', d.tangent(), 4); } if (d.skinned()) { put('skinIndex', d.joints(), 4); put('skinWeight', d.weights(), 4); } this._index = new BufferAttribute(d.index(), 1); this._base = snapshot(this);
+    put('position', d.position(), 3); put('normal', d.normal(), 3); put('uv', d.uv(), 2); if (d.extended()) { put('uv1', d.uv1(), 2); put('color', d.color(), 4); put('tangent', d.tangent(), 4); } if (d.skinned()) { put('skinIndex', d.joints(), 4); put('skinWeight', d.weights(), 4); } this._index = new BufferAttribute(d.index(), 1);
+    const read = k => Array.from({ length: d.morph_count() }, (_, i) => d.morph_target(i, k)), morph = (name, list) => { if (list.some(v => v.length > 0)) this._morph[name] = list.map(v => new BufferAttribute(v, 3)); }; morph('position', read(0)); morph('normal', read(1)); this._base = snapshot(this);
   }
   get attributes() { this._open(); return this._attributes; }
   set attributes(v) { this._open(); this._attributes = v; }
   get index() { this._open(); return this._index; }
   set index(v) { this._open(); this._index = v; }
+  get morphAttributes() { this._open(); return this._morph; }
+  set morphAttributes(v) { this._open(); this._morph = v; }
 }
 
 const magnify = l => l ? C.LinearFilter : C.NearestFilter, wraps = [C.RepeatWrapping, C.ClampToEdgeWrapping, C.MirroredRepeatWrapping];
@@ -100,9 +103,13 @@ export class GLTFLoader extends BinaryLoader {
       node.quaternion.set(f[k + 5], f[k + 6], f[k + 7], f[k + 8]); node.position.set(f[k + 9], f[k + 10], f[k + 11]); node.scale.set(f[k + 12], f[k + 13], f[k + 14]); if (w[k + 4] !== NONE) skinned.push([mesh, w[k + 4]]);
       if (source !== NONE) { if (def.extras) node.userData = { ...def.extras }; if (def.name) { node.userData.name = def.name; node.name = unique(def.name); } byNode.set(source, node); } if (k > 0) all[w[k]].add(node); all.push(node);
     }
-    for (const [mesh, at] of drawn) if (!mesh.name) { const m = json.nodes[at].mesh; mesh.name = unique(json.meshes[m].name || 'mesh_' + m); }
+    const morphs = new Map();   // glTF düğümü → ağırlık izinin yazacağı mesh'ler
+    for (const [mesh, at] of drawn) {
+      const { mesh: m, weights } = json.nodes[at], def = json.meshes[m], names = def.extras?.targetNames, values = mesh.morphTargetInfluences; if (!mesh.name) mesh.name = unique(def.name || 'mesh_' + m); if (values === undefined) continue;
+      (weights ?? def.weights ?? []).slice(0, values.length).forEach((w, i) => { values[i] = w; }); if (Array.isArray(names) && names.length === values.length) mesh.morphTargetDictionary = Object.fromEntries(names.map((n, i) => [n, i])); if (morphs.has(at)) morphs.get(at).push(mesh); else morphs.set(at, [mesh]);
+    }
     const skeletons = joints.map((j, i) => { const m = asset.inverse_bind(i); return new Skeleton([...j].map(n => byNode.get(n)), [...j].map((_, k) => new Matrix4().fromArray(m, k * 16))); }), bind = new Matrix4(); for (const [node, skin] of skinned) node.bind(skeletons[skin], bind);
-    const animations = range(asset.animation_count()).map(i => new AnimationClip(asset.animation_name(i) || 'animation_' + i, undefined, gltfTracks(asset, i, byNode)));
+    const animations = range(asset.animation_count()).map(i => new AnimationClip(asset.animation_name(i) || 'animation_' + i, undefined, gltfTracks(asset, i, byNode, morphs)));
     const l = asset.lights(); for (let k = 0; k < l.length; k += 7) {
       const light = l[k + 1] === 1 ? new DirectionalLight(0xffffff, l[k + 5]) : new PointLight(0xffffff, l[k + 5], l[k + 6]); light.color.setRGB(l[k + 2], l[k + 3], l[k + 4]); light.position.set(0, 0, 0); if (light.isDirectionalLight) { light.target.position.set(0, 0, -1); light.add(light.target); } byNode.get(l[k]).add(light);
     }

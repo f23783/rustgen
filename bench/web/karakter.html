@@ -1,25 +1,27 @@
 <!doctype html><meta charset=utf-8><style>body{margin:0;background:#000}canvas{display:block}</style>
 <script>
-// n iskeletli karakter: her biri kendi iskeleti ve AnimationMixer'ıyla. Kod iki motorda aynıdır, yalnız 'three' adı değişir.
+// n iskeletli karakter ya da (model=yuz) 52 morph hedefli yüz: her biri kendi AnimationMixer'ıyla. Kod iki motorda aynıdır, yalnız 'three' adı değişir.
 // mode: dynamic (üç klip dağıtılmış), gecis (hepsinde yürüyüş + kübik klip karışık), static (kemikler durur, yalnız kamera).
-const q = new URLSearchParams(location.search), engine = q.get('engine'), js = engine === 'rustgen-js', gpu = engine === 'webgpu';
+// '<motor>-ornekli' (yalnız yuz): three.js'in elle ayarı, InstancedMesh + setMorphAt.
+const q = new URLSearchParams(location.search), engine = q.get('engine'), js = engine === 'rustgen-js', gpu = engine.startsWith('webgpu'), hand = engine.endsWith('-ornekli');
 document.write(`<script type=importmap>${JSON.stringify({ imports: { three: js ? '/js/index.js' : `/node_modules/three/build/three.${gpu ? 'webgpu' : 'module'}.js`, 'three/addons/': '/node_modules/three/examples/jsm/' } })}<\/script>`);
 </script>
 <script type=module>
-const n = +q.get('n'), mode = q.get('mode');
+const n = +q.get('n'), mode = q.get('mode'), model = q.get('model') ?? 'karakter', [A, B, C] = model === 'yuz' ? ['konus', 'mimik', 'dur'] : ['yuru', 'salla', 'dur'];
 try {
   const S = await import('./scene.js'), caught = S.catchDevice(), T = await import('three'), { clone } = await import('three/addons/utils/SkeletonUtils.js'), GLTFLoader = T.GLTFLoader ?? (await import('three/addons/loaders/GLTFLoader.js')).GLTFLoader;
-  const bytes = await (await fetch('/karakter.glb')).arrayBuffer(), t00 = performance.now(), r = new (T.WebGLRenderer ?? T.WebGPURenderer)({ antialias: false, powerPreference: 'high-performance' }); if (r.init) await r.init(); if (gpu) r.frameAutoUpdate = false;
+  const bytes = await (await fetch(`/${model}.glb`)).arrayBuffer(), t00 = performance.now(), r = new (T.WebGLRenderer ?? T.WebGPURenderer)({ antialias: false, powerPreference: 'high-performance' }); if (r.init) await r.init(); if (gpu) r.frameAutoUpdate = false;
   if (gpu && !r.backend.isWebGPUBackend) throw Error('WebGPU yok'); S.threeTone(r, S.TONE(q)); r.setSize(S.W, S.H); const scene = new T.Scene(); scene.background = new T.Color(0x101418); await S.threeEnv(T, scene, S.ENV(q));
-  const gltf = await new GLTFLoader().parseAsync(bytes, ''), side = Math.ceil(Math.sqrt(n)), reach = side * .75 + 1.2, cam = new T.PerspectiveCamera(45, S.W / S.H, .1, 400), clip = name => gltf.animations.find(c => c.name === name), mixers = [], r0 = S.rng(7), meshes = [];
+  const gltf = await new GLTFLoader().parseAsync(bytes, ''), side = Math.ceil(Math.sqrt(n)), reach = side * .75 + 1.2, cam = new T.PerspectiveCamera(45, S.W / S.H, .1, 400), clip = name => gltf.animations.find(c => c.name === name), mixers = [], r0 = S.rng(7), meshes = [], parts = [];
   scene.add(new T.AmbientLight(0xffffff, .5)); const sun = new T.DirectionalLight(0xffffff, 2.5); sun.position.set(3, 5, 2); scene.add(sun); const floor = new T.Mesh(new T.PlaneGeometry(side * 1.5 + 4, side * 1.5 + 4).rotateX(-Math.PI / 2), new T.MeshStandardMaterial({ color: 0x556070, roughness: .9 })); scene.add(floor); meshes.push(floor);
   for (let i = 0; i < n; i++) {
-    const c = n === 1 ? gltf.scene : clone(gltf.scene); c.position.set((i % side - (side - 1) / 2) * 1.5, 0, (Math.floor(i / side) - (side - 1) / 2) * 1.5); c.rotation.y = r0() * 6.28; scene.add(c); c.traverse(o => { if (o.isMesh) meshes.push(o); });
-    const m = new T.AnimationMixer(c); m.phase = r0() * 3; if (mode === 'gecis') { m.clipAction(clip('yuru')).setEffectiveWeight(.7).play(); m.clipAction(clip('salla')).setEffectiveWeight(.6).play(); } else m.clipAction(clip(['yuru', 'yuru', 'salla', 'yuru', 'dur'][i % 5])).setEffectiveTimeScale(.8 + r0() * .4).play(); mixers.push(m);
+    const c = n === 1 ? gltf.scene : clone(gltf.scene); c.position.set((i % side - (side - 1) / 2) * 1.5, 0, (Math.floor(i / side) - (side - 1) / 2) * 1.5); c.rotation.y = r0() * 6.28; if (hand) { c.updateMatrixWorld(true); parts.push([]); c.traverse(o => { if (o.isMesh) parts[i].push(o); }); } else { scene.add(c); c.traverse(o => { if (o.isMesh) meshes.push(o); }); }
+    const m = new T.AnimationMixer(c); m.phase = r0() * 3; if (mode === 'gecis') { m.clipAction(clip(A)).setEffectiveWeight(.7).play(); m.clipAction(clip(B)).setEffectiveWeight(.6).play(); } else m.clipAction(clip([A, A, B, A, C][i % 5])).setEffectiveTimeScale(.8 + r0() * .4).play(); mixers.push(m);
   }
-  const still = S.threeShadow(T, r, scene, sun, meshes, S.SHADOW(q, reach)), step = t => { for (const m of mixers) m.update(t + m.phase - m.time); }; step(0);
+  const crowd = hand ? parts[0].map((p, k) => { const m = new T.InstancedMesh(p.geometry, p.material, n); parts.forEach((list, i) => m.setMatrixAt(i, list[k].matrixWorld)); m.computeBoundingSphere(); scene.add(m); meshes.push(m); return m; }) : [];
+  const still = S.threeShadow(T, r, scene, sun, meshes, S.SHADOW(q, reach)), step = t => { for (const m of mixers) m.update(t + m.phase - m.time); crowd.forEach((m, k) => { for (let i = 0; i < n; i++) m.setMorphAt(i, parts[i][k]); m.morphTexture.needsUpdate = true; }); }; step(0);
   const draw = t => { if (gpu) r.updateFrame(); if (mode !== 'static') step(t); const a = .5 + t * .1; cam.position.set(Math.sin(a) * (reach * 1.5 + 1.5), reach * .7 + 1, Math.cos(a) * (reach * 1.5 + 1.5)); cam.lookAt(0, .8, 0); r.render(scene, cam); }; if (still) { draw(0); draw(0); still(); }
   const m = await S.measure(draw, S.fence(caught.dev, r.getContext?.()), t00, r.domElement); if (window.GPUERR) throw Error('GPU doğrulama hatası: ' + window.GPUERR);
-  window.RESULT = { engine, mode, karakter: n, ...m, ...(js && { draws: r.info.render.calls, uploaded: r.info.render.uploadedBytes, visible: await r.readVisibleCount() }), warnings: gltf.warnings };
-} catch (e) { window.RESULT = { engine, mode, karakter: n, error: String(e.stack || e) }; }
+  window.RESULT = { engine, mode, [model]: n, ...m, ...(js && { draws: r.info.render.calls, uploaded: r.info.render.uploadedBytes, visible: await r.readVisibleCount() }), warnings: gltf.warnings };
+} catch (e) { window.RESULT = { engine, mode, [model]: n, error: String(e.stack || e) }; }
 </script>

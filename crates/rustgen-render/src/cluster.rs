@@ -230,7 +230,7 @@ pub fn items(
         layout
             .variants
             .iter()
-            .filter(|k| **k & crate::layout::SKIN == 0)
+            .filter(|k| **k & crate::layout::DEFORM == 0)
             .max()
             .map_or(0, |k| k + 1)
     ];

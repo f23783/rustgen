@@ -54,14 +54,29 @@ function numbers(attribute, size, count) {
 }
 const version = a => a.version ?? a.data.version;   // iç içe nitelikte sürüm ortak tampondadır
 /** Geometrinin nitelikleri ve sürümleri; `changed` bununla karşılaştırır. */
-export function snapshot(g) { const a = g.attributes, all = [a.position, a.normal, a.uv, a.uv1, a.color, a.tangent, g.index ?? undefined, a.skinIndex, a.skinWeight]; return [...all, ...all.map(x => x && version(x))]; }
+export function snapshot(g) { const a = g.attributes, all = [a.position, a.normal, a.uv, a.uv1, a.color, a.tangent, g.index ?? undefined, a.skinIndex, a.skinWeight]; return [...all, ...all.map(x => x && version(x)), ...morphState(g)]; }
+const MORPHS = ['position', 'normal', 'color'];
+function morphState(g) { return [g.morphTargetsRelative, ...MORPHS.flatMap(k => { const list = g.morphAttributes[k]; return [list?.length, ...(list ?? []).flatMap(x => [x, version(x)])]; })]; }
+function morphChanged(g, s) {
+  let k = 18; if (g.morphTargetsRelative !== s[k++]) return true; const m = g.morphAttributes;
+  for (let i = 0; i < 3; i++) { const list = m[MORPHS[i]]; if (list?.length !== s[k++]) return true; if (list !== undefined) for (let j = 0; j < list.length; j++) if (list[j] !== s[k++] || version(list[j]) !== s[k++]) return true; } return false;
+}
+/** Morph hedefleri, temel hale göre kayma olarak: hedef başına konum, normal, renk; oynamayan nitelik boş. */
+function morphs(g) {
+  const { position, normal, color } = g.morphAttributes, a = g.attributes, relative = g.morphTargetsRelative, none = new Float32Array(0), count = (position ?? normal ?? color)?.length ?? 0, out = [], n = a.position.count;
+  const delta = (target, size, base, missing) => {
+    if (target === undefined) return none; if (target.count < n) throw Error(`rustgen: morph hedefinin uzunluğu geometriden kısa (${target.count} < ${n})`); if (relative && target.itemSize === size) return numbers(target, size, n);
+    const d = new Float32Array(n * size), used = Math.min(size, target.itemSize); for (let i = 0; i < n; i++) for (let c = 0; c < used; c++) d[i * size + c] = target.getComponent(i, c) - (relative ? 0 : base === undefined || c >= base.itemSize ? missing : base.getComponent(i, c)); return d;
+  };
+  for (let i = 0; i < count; i++) out.push(delta(position?.[i], 3, a.position, 0), a.normal === undefined ? none : delta(normal?.[i], 3, a.normal, 0), delta(color?.[i], 4, a.color, 1)); return out;
+}
 const geometryKind = new class extends Kind {
   create(h) { h.bridge.geometries.add(h); this.tryUpload(h); }
   destroy(h) { h.bridge.geometries.delete(h); h.bridge.native.clear_geometry(h.id); }
   // Kare başına, kullanılan her geometri için çalışır: açılmış karşılaştırma, ayırma yok.
   changed(h) {
     const g = h.owner; if (g._data !== undefined && !g._opened) return false; const s = h.seen ?? g._base, a = g.attributes, i = g.index;
-    return a.position !== s[0] || a.normal !== s[1] || a.uv !== s[2] || a.uv1 !== s[3] || a.color !== s[4] || a.tangent !== s[5] || i !== (s[6] ?? null) || a.skinIndex !== s[7] || a.skinWeight !== s[8] ||
+    return a.position !== s[0] || a.normal !== s[1] || a.uv !== s[2] || a.uv1 !== s[3] || a.color !== s[4] || a.tangent !== s[5] || i !== (s[6] ?? null) || a.skinIndex !== s[7] || a.skinWeight !== s[8] || morphChanged(g, s) ||
       (s[0] !== undefined && version(s[0]) !== s[9]) || (s[1] !== undefined && version(s[1]) !== s[10]) || (s[2] !== undefined && version(s[2]) !== s[11]) || (s[3] !== undefined && version(s[3]) !== s[12]) ||
       (s[4] !== undefined && version(s[4]) !== s[13]) || (s[5] !== undefined && version(s[5]) !== s[14]) || (i !== null && i.version !== s[15]) || (s[7] !== undefined && version(s[7]) !== s[16]) || (s[8] !== undefined && version(s[8]) !== s[17]);
   }
@@ -70,10 +85,9 @@ const geometryKind = new class extends Kind {
     const g = h.owner; h.seen = null; if (g._data !== undefined && !this.changed(h)) { h.bridge.native.share_geometry(h.id, g._data); return; }
     h.seen = snapshot(g); const p = g.attributes.position; if (p === undefined) { h.bridge.native.clear_geometry(h.id); return; }
     if (g.drawRange.start !== 0 || g.drawRange.count !== Infinity) warn('drawRange desteklenmiyor, geometrinin tamamı çizilir');
-    if (Object.keys(g.morphAttributes).length) warn('morph hedefleri desteklenmiyor');
     if (g.attributes.normal === undefined) warn('normal niteliği olmayan geometri yanlış aydınlanır; computeVertexNormals() çağır');
     const [position, ...rest] = KEYS.map((k, i) => numbers(g.attributes[k], SIZE[i], p.count)), i = g.index;
-    h.bridge.native.set_geometry(h.id, position, ...rest, i === null ? undefined : i.array instanceof Uint32Array ? i.array.subarray(0, i.count) : Uint32Array.from(i.array.subarray(0, i.count)));
+    h.bridge.native.set_geometry(h.id, position, ...rest, i === null ? undefined : i.array instanceof Uint32Array ? i.array.subarray(0, i.count) : Uint32Array.from(i.array.subarray(0, i.count)), morphs(g));
   }
 }('geometry');
 
@@ -128,7 +142,7 @@ function metalRough(h, inputs) {
 
 export class Bridge {
   constructor(scene) {
-    this.scene = scene; this.native = new NativeScene(); this.nodes = []; this.lights = new Set(); this.count = 0; this.rooted = false; this.homes = new Set(); this.layered = new Set(); this.mask = 1; this.drivers = new Map(); this.skins = new Map(); this.rebind = []; this.lightFloats = new Float32Array(0); this.lightInts = new Uint32Array(0);
+    this.scene = scene; this.native = new NativeScene(); this.nodes = []; this.lights = new Set(); this.count = 0; this.rooted = false; this.homes = new Set(); this.layered = new Set(); this.morphs = new Set(); this.mask = 1; this.drivers = new Map(); this.skins = new Map(); this.rebind = []; this.lightFloats = new Float32Array(0); this.lightInts = new Uint32Array(0);
     this.tree = []; this.moved = []; this.flags = []; this.meshes = []; this.materials = []; this.errors = [];
     this.pools = { geometry: new Pool(), texture: new Pool(), material: new Pool(), skin: new Pool() }; this.geometries = new Set(); this.textures = new Map(); this.maps = new Map();
     scene._bridge = this; scene._state &= ~DIRTY; this.fresh = scene.children.slice(); if (scene._placed()) scene._touch(0, 0); else scene._state &= ~DIRTY; if (!scene.visible || scene.isMesh || scene.isLight) this.flags.push(scene);
@@ -138,7 +152,7 @@ export class Bridge {
     for (const n of this.nodes) if (n !== undefined) this.forget(n);
     for (const n of [...this.fresh, ...this.tree]) if (n._bridge === this) n._bridge = null; this.scene._bridge = null; this.scene._id = -1;
   }
-  forget(n) { if (n._driver !== null) this.link(n._driver); this.joint(n); if (n._skin) this.dropSkin(n); this.nodes[n._id] = undefined; n._id = -1; n._bridge = null; n._state &= ~DIRTY; if (n.isLight) this.lights.delete(n); this.layered.delete(n); if (n._used) { n._used.forEach(release); n._used = null; } }
+  forget(n) { if (n._driver !== null) this.link(n._driver); this.joint(n); if (n._skin) this.dropSkin(n); this.nodes[n._id] = undefined; n._id = -1; n._bridge = null; n._state &= ~DIRTY; if (n.isLight) this.lights.delete(n); this.layered.delete(n); if (this.morphs.size > 0 && this.morphs.delete(n)) n._sent = null; if (n._used) { n._used.forEach(release); n._used = null; } }
 
   // --- Ağaç ---
   attached(node) { let p = node; while (p.parent !== null) p = p.parent; return p === this.scene; }
@@ -165,7 +179,7 @@ export class Bridge {
   seen(n) { return ((n._layers === null ? 1 : n._layers.mask) & this.mask) !== 0; }
   /** Düğüm wasm'da `id` numarasını aldı. Sürülen düğümde elle yazılan değer, sürücünün ilk aktarımından sonra yeniden yazılır. */
   register(n, id) {
-    n._id = id; this.nodes[id] = n; if (n.isLight) this.lights.add(n); if (n._driver !== null) { this.link(n._driver); n._state |= DIRTY; this.moved.push(n); } this.joint(n); if (n.isSkinnedMesh) this.rebind.push(n);
+    n._id = id; this.nodes[id] = n; if (n.isLight) this.lights.add(n); if (n._driver !== null) { this.link(n._driver); n._state |= DIRTY; this.moved.push(n); } this.joint(n); if (n.isSkinnedMesh) this.rebind.push(n); if (n._influences !== undefined) this.morphs.add(n);
   }
   record(mesh) { return mesh._used = [geometryKind.use(this, mesh._geometry), materialKind.use(this, mesh._material)]; }
   root() { return this.rooted ? this.scene._id : NONE; }
@@ -201,6 +215,7 @@ export class Bridge {
     if (this.drivers.size > 0) this.syncDrivers();   // sonra gelen elle yazmalar animasyonu ezer, three.js'teki gibi
     if (this.flags.length > 0) { const list = this.flags.filter(n => n._bridge === this); this.flags = []; stage(list.length * 2); list.forEach((n, i) => { words[i * 2] = n._id; words[i * 2 + 1] = n._flags; }); this.native.set_flags(list.length); }
     if (this.moved.length > 0) this.syncMoved();
+    if (this.morphs.size > 0) this.syncWeights();
     for (const h of this.geometries) if (geometryKind.changed(h)) geometryKind.tryUpload(h);
     for (const u of this.textures.values()) this.syncTexture(u);
     if (this.materials.length > 0) this.syncMaterials();
@@ -211,6 +226,18 @@ export class Bridge {
     const list = this.moved, n = list.length; stage(n * MOVE); let k = 0;
     for (let i = 0; i < n; i++) { const node = list[i]; if (node._bridge !== this || (node._state & DIRTY) === 0) continue; const kind = transform(node, k + 1); words[k] = (node._id | kind << 28) >>> 0; k += MOVE; }
     list.length = 0; this.native.set_transforms(k / MOVE);
+  }
+  /** Ağırlıklar düz dizide durur; değişen mesh'inkilerin hepsi gider. Kısalan dizinin eski ucu sıfırlanır. */
+  syncWeights() {
+    const list = []; let total = 0;
+    for (const m of this.morphs) {
+      const a = m._influences ?? [], s = m._sent, n = a.length; let i = 0; if (s !== null && s.length === n) { while (i < n && a[i] === s[i]) i++; if (i === n) continue; }
+      const now = s !== null && s.length >= n ? s : m._sent = new Float64Array(n); for (i = 0; i < n; i++) now[i] = a[i]; now.fill(0, n);   // önce kopyala: diziyi okumak kullanıcı kodu çalıştırabilir
+      list.push([m, n]); total += 2 + now.length;
+    }
+    if (total === 0) return; stage(total); let k = 0;
+    for (const [m, n] of list) { const s = m._sent; words[k++] = m._id; words[k++] = s.length; floats.set(s, k); k += s.length; if (s.length > n) m._sent = s.slice(0, n); }
+    this.native.set_weights(total);
   }
   syncMeshes() {
     const list = [...new Set(this.meshes)].filter(m => m._bridge === this); this.meshes = []; const old = list.flatMap(m => m._used); list.forEach(m => this.record(m));

@@ -11,6 +11,7 @@ use wgpu::util::DrawIndexedIndirectArgs as Draw;
 pub struct Changes {
     pub structure: bool,
     pub world: bool,
+    pub morph: bool,
     pub materials: bool,
     pub textures: bool,
     pub lights: bool,
@@ -23,6 +24,7 @@ pub struct SceneCache {
     pub layout: Layout,
     pub skin: crate::skin::Data,
     skin_version: u64,
+    morph_version: u64,
     pub clusters: crate::clustered::State,
     pub clustering: crate::Clustering,
     pub regroup: bool,
@@ -185,6 +187,7 @@ impl SceneCache {
             &self.keys,
             &self.geometry_draws,
             false,
+            scene.geometries(),
         );
         upload.rebind |= b.batches.update(&self.layout, 1, upload);
     }
@@ -197,7 +200,8 @@ impl SceneCache {
         upload: &mut Upload<'_>,
     ) -> Changes {
         let fresh = self.identity.replace(scene.id()) != Some(scene.id());
-        let changed = fresh || self.structure_version != scene.structure_version();
+        let geometry = fresh || self.geometry_version != scene.geometry_version();
+        let changed = geometry || self.structure_version != scene.structure_version();
         let world = self.world_version != scene.world_version();
         let textures = fresh || self.texture_version != scene.texture_version();
         let lights = scene.lights != self.lights;
@@ -211,7 +215,7 @@ impl SceneCache {
             self.geometries.clear();
             self.clusters.clear();
         }
-        if fresh || self.geometry_version != scene.geometry_version() {
+        if geometry {
             let old = (b.vertices.size(), b.indices.size());
             self.geometry(scene, b, upload);
             record |= old != (b.vertices.size(), b.indices.size());
@@ -241,6 +245,16 @@ impl SceneCache {
                 );
             }
         }
+        let morph = crate::morph::sync(
+            &mut b.morph,
+            scene,
+            &self.geometry_draws,
+            geometry,
+            changed,
+            self.morph_version,
+            upload,
+        );
+        self.morph_version = scene.morph_version();
         if skin_changed {
             self.skin.sync(
                 scene,
@@ -266,17 +280,13 @@ impl SceneCache {
                 self.extensions(scene, b, upload);
                 record |= old != b.ext.as_ref().map(wgpu::Buffer::size);
             }
-            if membership {
-                self.layout
-                    .rebuild(self.skin.refs(scene), &self.keys, &self.geometry_draws);
-            } else {
-                self.layout.group(
-                    self.skin.refs(scene),
-                    &self.keys,
-                    &self.geometry_draws,
-                    false,
-                );
-            }
+            self.layout.group(
+                self.skin.refs(scene),
+                &self.keys,
+                &self.geometry_draws,
+                membership,
+                scene.geometries(),
+            );
             fallback = !self.clusters.group(
                 scene,
                 &mut self.layout,
@@ -298,6 +308,7 @@ impl SceneCache {
             upload.replace(&mut b.lights, &self.packed_lights);
         }
         Changes {
+            morph,
             structure: changed || forced || fallback || moved,
             textures,
             fallback,

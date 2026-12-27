@@ -80,6 +80,7 @@ pub struct Buffers {
     pub vertices: Buffer,
     pub ext: Option<Buffer>,
     pub weights: Option<Buffer>,
+    pub morph: Option<Box<crate::morph::Gpu>>,
     pub skin: Option<Box<crate::skin::Gpu>>,
     pub sorted: Option<Buffer>,
     pub indices: Buffer,
@@ -105,6 +106,7 @@ impl Buffers {
             batches: Batches::new(device),
             ext: None,
             weights: None,
+            morph: None,
             skin: None,
             sorted: None,
             vertices: create("vertices", size_of::<Vertex>(), Usage::VERTEX),
@@ -154,6 +156,27 @@ impl Upload<'_> {
         let grew = grow(self.device, buffer, size_of_val(values) as u64);
         self.write(buffer, 0, values);
         grew && buffer.usage().contains(Usage::STORAGE)
+    }
+
+    // Sorted word ranges. Bridge gaps of at most one cache line.
+    pub fn ranges(
+        &mut self,
+        buffer: &Buffer,
+        data: &[u32],
+        mut ranges: impl Iterator<Item = std::ops::Range<usize>>,
+    ) {
+        let Some(mut run) = ranges.next() else {
+            return;
+        };
+        for r in ranges {
+            if r.start > run.end + 16 {
+                self.write(buffer, run.start as u64 * 4, &data[run]);
+                run = r;
+            } else {
+                run.end = run.end.max(r.end);
+            }
+        }
+        self.write(buffer, run.start as u64 * 4, &data[run]);
     }
 
     pub fn write<T: Pod>(&mut self, buffer: &Buffer, offset: u64, values: &[T]) {

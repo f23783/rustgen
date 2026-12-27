@@ -80,7 +80,7 @@ impl Shared {
             ext: None,
             triangles: storage("cluster triangles", Usage::empty()),
             indices: storage("cluster indices", Usage::INDEX),
-            cull: cull_pipeline(device, "cull_clusters", false),
+            cull: cull_pipeline(device, "cull_clusters", false, false),
             layout: device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
                 label: Some("cluster vertices"),
                 entries: &entries,
@@ -229,7 +229,7 @@ impl State {
             cluster::select(&counts, &triangles)
         };
         for (pick, key) in chosen.iter_mut().zip(&layout.variants) {
-            *pick &= key & crate::layout::SKIN == 0;
+            *pick &= key & crate::layout::DEFORM == 0;
         }
         if !chosen.contains(&true) {
             return true;

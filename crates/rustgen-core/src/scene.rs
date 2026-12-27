@@ -199,6 +199,7 @@ pub struct Scene {
     dirty_count: usize,
     visibility_dirty: bool,
     ranges: Vec<Range<u32>>,
+    weights: crate::morph::Weights,
 }
 
 impl Scene {
@@ -399,6 +400,7 @@ impl Scene {
                     generation: handle.generation,
                 });
                 handle.slot = NONE;
+                self.weights.remove(node.index);
                 if let Some(next) = handle.generation.checked_add(1) {
                     handle.generation = next;
                     self.free.push(node.index);
@@ -585,6 +587,25 @@ impl Scene {
     pub fn mesh_skin(&self, id: NodeId) -> Option<SkinId> {
         self.meshes[self.slot(id).ok()?].skin()
     }
+    /// Mesh'in `first`'ten başlayan morph ağırlıkları; yazılmamış ağırlık 0'dır. `update`'te geçerli olur.
+    pub fn set_morph_weights(
+        &mut self,
+        id: NodeId,
+        first: usize,
+        weights: &[f32],
+    ) -> Result<(), SceneError> {
+        self.slot(id)?;
+        self.weights.set(id, first, weights);
+        Ok(())
+    }
+    /// Geometrideki hedef sayısından kısa ya da uzun olabilir.
+    pub fn morph_weights(&self, id: NodeId) -> &[f32] {
+        if self.contains(id) {
+            self.weights.get(id)
+        } else {
+            &[]
+        }
+    }
     /// Düğümün gölge düşürmesi ve alması; three.js gibi ikisi de başta kapalıdır ve çocuklara geçmez.
     pub fn set_shadow(&mut self, id: NodeId, cast: bool, receive: bool) -> Result<(), SceneError> {
         let slot = self.slot(id)?;
@@ -642,6 +663,7 @@ impl Scene {
 
     /// Kirli düğümlerin ve altlarının dünya matrisini yeniler, `dirty_ranges`'i yazar. Kare başına bir kez.
     pub fn update(&mut self) -> UpdateStats {
+        self.weights.update();
         if self.visibility_dirty {
             self.refresh_visibility();
             self.visibility_dirty = false;
@@ -716,6 +738,14 @@ impl Scene {
     /// Dünya matrisi değiştiren her `update`'te bir artar. Çizici bir adımdan fazla geride kaldıysa `dirty_ranges` yetmez.
     pub fn world_version(&self) -> u64 {
         self.world_version
+    }
+    /// Ağırlık değiştiren her `update`'te bir artar. Çizici bir adımdan fazla geride kaldıysa `changed_morphs` yetmez.
+    pub fn morph_version(&self) -> u64 {
+        self.weights.version()
+    }
+    /// `morph_version`'ı artıran son `update`'in ağırlığını değiştirdiği düğümler; sonradan silinmiş olabilirler.
+    pub fn changed_morphs(&self) -> &[NodeId] {
+        self.weights.changed()
     }
     pub fn geometry_version(&self) -> u64 {
         self.geometry_version

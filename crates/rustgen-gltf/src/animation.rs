@@ -48,6 +48,8 @@ pub(super) fn read(
     for animation in &list(raw)? {
         let samplers = list(&animation["samplers"])?;
         let mut tracks = Vec::new();
+        // Klip her dört sayıyı tek satıra açar; aynı erişimciyi çok kanal kullanabilir.
+        let mut budget = 256usize << 20;
         for channel in list(&animation["channels"])? {
             let target = &channel["target"];
             if !target.is_object() {
@@ -57,6 +59,7 @@ pub(super) fn read(
                 Some("translation") => (Channel::Position, Dimensions::Vec3),
                 Some("rotation") => (Channel::Rotation, Dimensions::Vec4),
                 Some("scale") => (Channel::Scale, Dimensions::Vec3),
+                Some("weights") => (Channel::Weights(0), Dimensions::Scalar),
                 other => {
                     let path = other.unwrap_or("?");
                     warnings.push(format!("Animasyon hedefi atlandı: {path}"));
@@ -85,12 +88,32 @@ pub(super) fn read(
                     _ => return Err(invalid(format!("Ara değer türü {v}"))),
                 },
             };
+            let times = reader.read(&sampler["input"], Dimensions::Scalar)?;
+            let values = reader.read(&sampler["output"], dims)?;
+            let mut size = dims.multiplicity();
+            if kind == Channel::Weights(0) {
+                let mesh = model.nodes().nth(node as usize).and_then(|n| n.mesh());
+                let parts = mesh.iter().flat_map(|m| m.primitives());
+                size = parts.map(|p| p.morph_targets().len()).max().unwrap_or(0);
+                if size == 0 {
+                    warnings.push("Morph hedefi olmayan düğümün ağırlık izi atlandı".into());
+                    continue;
+                }
+                let cubic = interpolation == Interpolation::CubicSpline;
+                if values.len() != times.len() * size * if cubic { 3 } else { 1 } {
+                    return Err(invalid("Ağırlık izinin hedef sayısı"));
+                }
+            }
+            budget = (values.len() / size)
+                .checked_mul(size.div_ceil(4) * 16)
+                .and_then(|bytes| budget.checked_sub(bytes))
+                .ok_or_else(|| invalid("Animasyon bellek sınırı"))?;
             tracks.push(Track {
                 target: node as u32,
                 channel: kind,
                 interpolation,
-                times: reader.read(&sampler["input"], Dimensions::Scalar)?,
-                values: reader.read(&sampler["output"], dims)?,
+                times,
+                values,
             });
         }
         // Uzunluk ve sıra hatalarını yüklerken bildir.

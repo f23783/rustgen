@@ -1,4 +1,4 @@
-"""Deneme modellerini üretir (dış dosya indirmeden): ozellik.glb, golge.glb, metal.glb, ton.glb, karakter.glb, cevre.hdr, muze-<K>.glb ve karma-<K>.glb. Kullanım: python3 -I uret.py [K | karma-K ...]"""
+"""Deneme modellerini üretir (dış dosya indirmeden): ozellik.glb, golge.glb, metal.glb, ton.glb, karakter.glb, yuz.glb, cevre.hdr, muze-<K>.glb ve karma-<K>.glb. Kullanım: python3 -I uret.py [K | karma-K ...]"""
 import io, json, struct, sys, math
 from pathlib import Path
 import numpy as np
@@ -154,6 +154,28 @@ def karakter(path):
     clip('dur', np.array([0., .5, 1.]), [('gogus', 'rotation', quat([1, 0, 0], [.3, -.2, .3])), ('Luyluk', 'rotation', quat([1, 0, 0], [-1., .2, -1.]))], 'STEP')
     g.save(path)
 
+def yuz(path, T=52):
+    """Morph denemesi: 6 bin köşeli baş, yüz tanıma kütüphanelerindeki gibi 52 hedef; çoğu yalnız küçük bir bölgeyi oynatır (seyrek erişimci). Klipler: 'konus' (doğrusal, 30 kare/sn, aynı anda ~12 hedef), 'mimik' (kübik), 'dur' (basamaklı)."""
+    g = Glb(); rg = np.random.default_rng(5); U, V = 96, 64
+    def head(u, v): a, b = u * 2 * np.pi, v * np.pi; r = .5 * (1 + .12 * np.cos(b) + .1 * np.exp(-((b - 1.65) ** 2 * 30 + (np.angle(np.exp(1j * (a - np.pi / 2)))) ** 2 * 25))); return np.stack([-np.cos(a) * np.sin(b) * r * .82, np.cos(b) * r * 1.1 + .8, np.sin(a) * np.sin(b) * r], -1)
+    base = surface(head, U, V); n = len(base['p']); zero = dict(componentType=5126, count=n, type='VEC3', min=[0, 0, 0], max=[0, 0, 0])
+    def sparse(d):
+        k = np.flatnonzero((d != 0).any(1)); return g.j['accessors'].append(dict(componentType=5126, count=len(d), type='VEC3', min=d.min(0).tolist(), max=d.max(0).tolist(), sparse=dict(count=len(k), indices=dict(bufferView=g.view(k.astype('H').tobytes()), componentType=5123), values=dict(bufferView=g.view(d[k].astype('f').tobytes()))))) or len(g.j['accessors']) - 1
+    targets, touched = [], 0
+    for k in range(T):
+        wide = k < 10; ca, cb = np.pi / 2 + rg.uniform(-1, 1), rg.uniform(.9, 2.5); s = rg.uniform(1.2, 1.7) if wide else rg.uniform(.3, .8); push = rg.uniform(-.1, .1, 3) * (1 if wide else .7)
+        def f(u, v, ca=ca, cb=cb, s=s, push=push): a, b = u * 2 * np.pi, v * np.pi; q = 1 - (np.angle(np.exp(1j * (a - ca))) ** 2 * np.sin(b) ** 2 + (b - cb) ** 2) / s ** 2; return head(u, v) + np.where(q > 0, q, 0)[..., None] ** 2 * push
+        m = surface(f, U, V); d = m['p'] - base['p']; touched += (d != 0).any(1).sum(); targets.append(dict(POSITION=sparse(d), NORMAL=sparse(m['n'] - base['n'])))
+    skin = g.mat(pbrMetallicRoughness=dict(baseColorTexture=dict(index=g.tex(tiles(256, 3, [225, 170, 140], [205, 140, 110], 24))), metallicFactor=0., roughnessFactor=.55)); eye = g.mat(pbrMetallicRoughness=dict(baseColorFactor=[.9, .95, 1, 1], metallicFactor=.1, roughnessFactor=.15)); mesh = g.mesh({k: v for k, v in base.items() if k != 't'}, skin, targets=targets)
+    eyes = [ball(.07, u=16, v=12) for _ in 'LR']; [e.update(p=(e['p'] + np.array([.16 * x, .9, .39])).astype('f')) for e, x in zip(eyes, (1, -1))]; both = {k: np.concatenate([e[k] for e in eyes]) for k in ('p', 'n')}; both['i'] = np.concatenate([eyes[0]['i'], eyes[1]['i'] + len(eyes[0]['p'])]); m = len(both['p'])
+    g.j['accessors'].append(dict(zero, count=m)); none = len(g.j['accessors']) - 1; blink = np.zeros((m, 3), 'f'); blink[:, 1] = (.9 - both['p'][:, 1]) * .8; blink[abs(blink) < 1e-9] = 0
+    second = g.mesh(both, eye, targets=[dict(POSITION=sparse(blink) if k == 7 else none) for k in range(T)]); g.j['meshes'][mesh]['primitives'] += g.j['meshes'].pop(second)['primitives']; g.j['meshes'][mesh].update(name='yuz', weights=[0.] * T, extras=dict(targetNames=[f'hedef{k}' for k in range(T)])); g.node(name='bas', mesh=mesh)
+    def clip(name, times, w, mode): g.j.setdefault('animations', []).append(dict(name=name, samplers=[dict(input=g.acc(times.astype('f'), 'SCALAR', None), output=g.acc(w.astype('f').reshape(-1), 'SCALAR', None), interpolation=mode)], channels=[dict(sampler=0, target=dict(node=0, path='weights'))]))
+    t = np.arange(61) / 30; w = np.zeros((61, T))
+    for k in range(T): c = rg.uniform(0, 2); w[:, k] = np.clip(1 - (np.abs((t - c + 1) % 2 - 1) / .24) ** 2, 0, 1) * rg.uniform(.5, 1.)
+    clip('konus', t, w, 'LINEAR'); k = np.array([0., .5, 1., 1.6]); v = np.zeros((4, T)); v[1:3] = rg.uniform(-.3, .8, (2, T)) * (rg.random(T) < .3); clip('mimik', k, np.stack([np.gradient(v, k, axis=0), v, np.gradient(v, k, axis=0)], 1), 'CUBICSPLINE'); clip('dur', np.array([0., .7, 1.4]), rg.uniform(0, .7, (3, T)) * (rg.random((3, T)) < .2), 'STEP')
+    g.save(path); print(f'  {n} köşe, köşe başına {touched / n:.1f} / {T} hedef, aynı anda ortalama {(w > 0).sum(1).mean():.1f} etkin')
+
 def karma(path, K):
     """Küme + örnekli yol aynı karede: ~%70 benzersiz küçük geometri (10 malzeme sınıfı, saydam en çok 10), ~%25 üç paylaşılan mesh, 4 büyük, ~%5 iç içe."""
     g = Glb(); r = np.random.default_rng(42); P = lambda **k: dict(pbrMetallicRoughness=dict(dict(metallicFactor=0., roughnessFactor=.6), **k)); T = lambda i, **k: dict(index=i, **k)
@@ -238,7 +260,7 @@ def ton(path):
     g.save(path)
 
 if __name__ == '__main__':
-  here = Path(__file__).parent; ozellik(here / 'ozellik.glb'); golge(here / 'golge.glb'); cevre(here / 'cevre.hdr'); metal(here / 'metal.glb'); ton(here / 'ton.glb'); karakter(here / 'karakter.glb')
+  here = Path(__file__).parent; ozellik(here / 'ozellik.glb'); golge(here / 'golge.glb'); cevre(here / 'cevre.hdr'); metal(here / 'metal.glb'); ton(here / 'ton.glb'); karakter(here / 'karakter.glb'); yuz(here / 'yuz.glb')
   for a in sys.argv[1:] or ['2000', 'karma-600']:
     if a.startswith('karma-'): karma(here / f'{a}.glb', int(a[6:]))
     else: muze(here / f'muze-{int(a)}.glb', int(a))

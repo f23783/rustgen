@@ -37,8 +37,10 @@ pub struct Geometry {
     pub ext: Vec<VertexExt>,
     /// Boş ya da `vertices` ile aynı uzunlukta
     pub skin: Vec<crate::VertexSkin>,
+    /// `set_morph` kurar
+    pub morph: Option<crate::Morph>,
     pub indices: Vec<u32>,
-    /// yerel uzayda kapsayan küre: xyz merkez, w yarıçap
+    /// yerel uzayda, morph uygulanmamış köşeleri kapsayan küre: xyz merkez, w yarıçap
     pub sphere: [f32; 4],
 }
 
@@ -80,6 +82,7 @@ impl Geometry {
             vertices,
             ext: Vec::new(),
             skin: Vec::new(),
+            morph: None,
             indices,
             sphere: center.as_vec3().extend(radius as f32).to_array(),
         }

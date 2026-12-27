@@ -154,3 +154,19 @@ fn skin() {
     .replace("// @environment ", "");
     validate_with(&source, Capabilities::CUBE_ARRAY_TEXTURES);
 }
+
+#[path = "../src/shaders.rs"]
+mod shaders;
+
+#[test]
+fn morph() {
+    validate(&shaders::pose(true));
+    for skin in [false, true] {
+        validate(&shaders::cull(skin, true));
+        validate(&shaders::cast(skin, true));
+        validate_with(
+            &shaders::draw(true, true, skin, true),
+            Capabilities::CUBE_ARRAY_TEXTURES,
+        );
+    }
+}

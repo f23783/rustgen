@@ -1,0 +1,40 @@
+<!doctype html><meta charset=utf-8><style>body{margin:0;background:#000}canvas{display:block}</style>
+<script>
+// Morph eşliği: aynı kod, 'three' adı ya three.js'e ya rustgen'e çözülür. mode: evre; 1, ağırlıkları, geometriyi ve ağacı canlı değiştirir.
+const q = new URLSearchParams(location.search), engine = q.get('engine'), js = engine === 'rustgen-js';
+document.write(`<script type=importmap>${JSON.stringify({ imports: { three: js ? '/js/index.js' : '/node_modules/three/build/three.webgpu.js' } })}<\/script>`);
+</script>
+<script type=module>
+try {
+  const S = await import('./scene.js'), caught = S.catchDevice(), T = await import('three'), r = new T.WebGPURenderer({ antialias: false }), phase = +q.get('mode'); await r.init(); r.setSize(S.W, S.H); document.body.append(r.domElement); r.shadowMap.enabled = true;
+  const scene = new T.Scene(), cam = new T.PerspectiveCamera(45, S.W / S.H, .1, 100), rnd = S.rng(11); scene.background = new T.Color(0x182028); cam.position.set(0, 3, 13); cam.lookAt(0, 0, 0); scene.add(new T.AmbientLight(0xffffff, .5));
+  const sun = new T.DirectionalLight(0xffffff, 2); sun.position.set(4, 8, 6); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 7, bottom: -7, near: 1, far: 30 }); sun.shadow.camera.updateProjectionMatrix(); sun.shadow.bias = -.002; sun.shadow.normalBias = .02; scene.add(sun);
+  const lamp = new T.PointLight(0xffc080, 40, 25); lamp.position.set(-2, 3, 3); lamp.castShadow = true; lamp.shadow.mapSize.set(512, 512); lamp.shadow.bias = -.004; lamp.shadow.normalBias = .03; lamp.shadow.camera.near = .2; lamp.shadow.camera.far = 25; scene.add(lamp);
+  const wall = new T.Mesh(new T.PlaneGeometry(24, 14), new T.MeshStandardMaterial({ color: 0x667788 })); wall.position.z = -2.5; wall.receiveShadow = true; scene.add(wall);
+  const attr = (list, size) => new T.Float32BufferAttribute(list, size), checker = new Uint8Array(16 * 16 * 4); for (let i = 0; i < 256; i++) { const on = (i >> 1 ^ i >> 5) & 1; checker.set([255, on ? 255 : 120, 120, on ? 255 : 0], i * 4); } const map = new T.DataTexture(checker, 16, 16); map.colorSpace = T.SRGBColorSpace; map.magFilter = T.NearestFilter; map.needsUpdate = true;
+  /** `count` hedef: her biri bir yöne şişirir; mutlak ya da göreli. */
+  const morph = (g, count, { relative = true, normal = true, color = 0 } = {}) => {
+    const p = g.attributes.position, n = g.attributes.normal, out = { position: [], normal: [], color: [] }, v = new T.Vector3(), w = new T.Vector3();
+    for (let k = 0; k < count; k++) {
+      const c = new T.Vector3(rnd() - .5, rnd() - .5, rnd() - .5).normalize(), size = .3 + rnd() * .5, P = [], N = [], C = [];
+      for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); w.fromBufferAttribute(n, i); const f = Math.max(0, w.dot(c) - .3) * size, base = relative ? 0 : 1; P.push(v.x * base + c.x * f, v.y * base + c.y * f, v.z * base + c.z * f); N.push(w.x * base + c.x * f, w.y * base + c.y * f, w.z * base + c.z * f); C.push(f, -f, k % 2 * f, ...(color === 4 ? [-f] : [])); }
+      out.position.push(attr(P, 3)); out.normal.push(attr(N, 3)); if (color) out.color.push(attr(C, color));
+    }
+    g.morphAttributes.position = out.position; if (normal) g.morphAttributes.normal = out.normal; if (color) g.morphAttributes.color = out.color; g.morphTargetsRelative = relative; return g;
+  };
+  const std = o => new T.MeshStandardMaterial({ roughness: .45, ...o }), ball = () => new T.SphereGeometry(1, 40, 28), meshes = [];
+  const put = (g, m, weights) => { const o = new T.Mesh(g, m); weights.forEach((w, i) => { o.morphTargetInfluences[i] = w; }); return place(o); }, place = o => { const i = meshes.length; o.position.set((i % 5 - 2) * 2.7, (1 - Math.floor(i / 5)) * 2.7, 0); o.rotation.y = i * .4; o.castShadow = o.receiveShadow = true; meshes.push(o); scene.add(o); return o; };
+  const shared = morph(ball(), 3); put(shared, std({ color: 'orange' }), [.8, 0, 1.4]); put(shared, std({ color: 'teal' }), [0, 1.6, -.5]); put(morph(ball(), 2, { relative: false }), std({ color: 'orchid' }), [.7, .5]); put(morph(ball(), 40), std({ color: 'gold', metalness: .6 }), Array.from({ length: 40 }, (_, i) => i % 3 ? 0 : rnd() * .5)); put(morph(ball(), 2, { normal: false }), std({ color: 0x88cc55, flatShading: true }), [1, 1]);
+  const tinted = morph(ball(), 2, { color: 3 }); put(tinted, std({ vertexColors: true }), [1.5, 1]); const painted = morph(ball(), 2, { color: 4 }), cc = []; for (let i = 0; i < painted.attributes.position.count; i++) cc.push(.4, .7, 1, 1); painted.setAttribute('color', attr(cc, 4)); put(painted, std({ vertexColors: true, transparent: true, depthWrite: false }), [1.2, .8]);
+  put(morph(new T.TorusGeometry(.8, .3, 20, 40), 3), std({ map, alphaTest: .5, side: T.DoubleSide }), [1, .5, 1]); put(morph(new T.TorusKnotGeometry(.6, .2, 100, 16), 2), new T.MeshStandardMaterial({ color: 0x66aaff, transparent: true, opacity: .5, depthWrite: false }), [1.5, 1]); put(morph(new T.BoxGeometry(1.3, 1.3, 1.3, 6, 6, 6), 2), new T.MeshBasicMaterial({ color: 0xffee88 }), [1, -1]);
+  const rod = morph(new T.CylinderGeometry(.5, .5, 2, 24, 12), 2), at = rod.attributes.position, si = [], sw = []; for (let i = 0; i < at.count; i++) { const f = Math.min(1, Math.max(0, at.getY(i) + .5)); si.push(0, 1, 0, 0); sw.push(1 - f, f, 0, 0); } rod.setAttribute('skinIndex', new T.Uint16BufferAttribute(si, 4)); rod.setAttribute('skinWeight', attr(sw, 4));
+  for (const [bend, weights] of [[.9, [1.2, 0]], [-.7, [.4, 1.5]]]) { const m = new T.SkinnedMesh(rod, std({ color: 'tomato' })), a = new T.Bone(), b = new T.Bone(); a.add(b); m.add(a); m.bind(new T.Skeleton([a, b])); weights.forEach((w, i) => { m.morphTargetInfluences[i] = w; }); place(m); b.rotation.z = bend; }
+  const draw = () => r.render(scene, cam); draw();
+  if (phase >= 1) {
+    meshes[0].morphTargetInfluences[1] = 1; meshes[3].morphTargetInfluences.fill(0); meshes[3].morphTargetInfluences[33] = 1.5; meshes[6].morphTargetInfluences[0] = -1; meshes[10].morphTargetInfluences[1] = 1; draw();
+    const c = meshes[1].clone(); c.morphTargetInfluences[0] = 2; c.position.set(2.7, -2.7, 0); scene.add(c); scene.remove(meshes[2], meshes[7]); meshes[4].geometry = shared; meshes[4].updateMorphTargets(); meshes[4].morphTargetInfluences[2] = 1; meshes[8].morphTargetInfluences = [0, 2]; meshes[5].geometry = new T.IcosahedronGeometry(1, 2); draw();
+  }
+  await (js ? caught.dev : r.backend.device).queue.onSubmittedWorkDone(); await new Promise(requestAnimationFrame); draw(); await new Promise(requestAnimationFrame);
+  if (window.GPUERR) throw Error('GPU doğrulama hatası: ' + window.GPUERR); window.RESULT = { engine, phase, ...(js && { draws: r.info.render.calls }) };
+} catch (e) { window.RESULT = { engine, error: String(e.stack || e) }; }
+</script>

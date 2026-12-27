@@ -1,6 +1,6 @@
 # rustgen
 
-three.js'in sahne modeli (Scene, Mesh, Material, Camera), Rust'ta ve GPU'nun yönettiği bir çiziciyle. Tarayıcıda WebGPU (wasm, gzip 580 KB, glTF okuyucusu dahil), masaüstünde Vulkan/Metal/DX12.
+three.js'in sahne modeli (Scene, Mesh, Material, Camera), Rust'ta ve GPU'nun yönettiği bir çiziciyle. Tarayıcıda WebGPU (wasm, gzip 650 KB, glTF okuyucusu dahil), masaüstünde Vulkan/Metal/DX12.
 Kullanıcı ayrı mesh'ler ekler; birleştirme, görünürlük testi ve yükleme motorun işidir.
 **JavaScript'ten** three.js adlarıyla kullanılır, çoğu sahnede yalnız `import` satırı değişir: [js/README.md](js/README.md).
 
@@ -82,6 +82,21 @@ rustgen'de sahnenin tamamı üç çizim komutu. three.js'in `BatchedMesh` ve `In
 
 ![Aynı sahnede 25 karakter: üç klip, güneş gölgesi, HDR arka plan, ACES](docs/gorsel/karakter.png)
 
+### Morph hedefleri (v0.9)
+52 hedefli 500 yüz, her birinin kendi `AnimationMixer`'ı: 6 bin köşe, aynı anda ortalama 12 hedef etkin, bir köşeyi ortalama 7 hedef oynatıyor.
+
+| Sahne | rustgen, JS'ten | three.js elle ayar | three.js WebGPU mesh | three.js WebGL mesh |
+|---|---|---|---|---|
+| 500 yüz oynuyor | **1,5–1,6 / 2,2–2,7** | 7,2 / 8,5 | 8,1–8,2 / 11 | 7,7–7,8 / 24 |
+| oynuyor, güneş gölgeli | **2,8–2,9 / 3,4** | 11 / 13 | 13–14 / 18–19 | 17 / 47 |
+| ağırlıklar duruyor, yalnız kamera | **1,5 / 1,8** | – | 6,8–7,0 / 7,8–8,2 | 7,7–7,8 / 24–25 |
+| 10 yüz oynuyor | **0,11–0,12** / 1,6–1,8 | – | 0,23–0,24 / 1,4–1,5 | 0,21 / **0,86–0,93** |
+
+Elle ayar: `InstancedMesh.setMorphAt`, WebGPU'da (WebGL'de 12 / 14). İki tur, ikincisi ters sırayla (`bench/results/v09-morph.jsonl`).
+Kazanç GPU'dadır: köşe yalnız hem etkin hem onu gerçekten oynatan hedefleri okur. Model üretilmiştir (`bench/models/uret.py`); her hedefin bütün köşeleri oynattığı bir modelde fark küçülür. Morph'suz sahnelerin hızı v0.8 ile aynı.
+
+![Morph: göreli, mutlak, renkli, saydam, maskeli ve iskeletli mesh'ler](docs/gorsel/morph.png)
+
 ### Gerçek model: DamagedHelmet
 Khronos'un deneme modeli (tek nesne, 15 bin üçgen, 5 JPEG doku), güneş gölgesi ve HDR haritayla. Beş açıda görüntü three.js WebGPU ile eş (ortalama fark ≤ 0,013/255), uyarı yok.
 
@@ -101,11 +116,11 @@ Okurken:
 - Tek makine, tek tarayıcı, 1–2 koşu; ölçerken başka uygulamalar açıktı.
 - v0.1–v0.3'te verilen süreler farklı bir kuralla ölçülmüştü, bu tabloyla karşılaştırılamaz. `bench/results/v03-*` içindeki three.js WebGPU gölge süreleri eksik çizim içerebilir (`bench/deney/RAPOR.md`).
 
-**Görüntü** three.js WebGPU ile eş: 23 deneme sahnesinde 2/255'i aşan piksel en çok %0,03 (500 karakter). Ortalama fark 21 sahnede ≤ 0,061/255; API sayfasının iki evresinde 0,55 ve 0,61, zeminde 1/255'lik yuvarlama farkı. Altı ton eğrisi üç sahnede ≤ 0,003/255.
+**Görüntü** three.js WebGPU ile eş: 28 deneme sahnesinde 2/255'i aşan piksel en çok %0,03 (500 karakter). Ortalama fark 26 sahnede ≤ 0,061/255; API sayfasının iki evresinde 0,55 ve 0,61, zeminde 1/255'lik yuvarlama farkı. Altı ton eğrisi üç sahnede ≤ 0,003/255.
 
 ![rustgen ile çizilmiş metal küreler](docs/gorsel/metal.png)
 
-Eşlik: `bench/eslik.sh` on sekiz sahneyi JavaScript API'si ve three.js WebGPU ile çizip karşılaştırır.
+Eşlik: `bench/eslik.sh` 22 sahneyi JavaScript API'si ve three.js WebGPU ile çizip karşılaştırır.
 Tekrar: `bench/web/build.sh && cd bench/web && node run.mjs rustgen:dynamic:50000 webgl-nosort-batched:dynamic:50000`
 
 ## Kurulum
@@ -163,10 +178,10 @@ mixer.apply(&mut scene, since, |node| loaded.nodes[node as usize]);
 Doğrusal, basamaklı ve glTF kübik izler. Döngü, geçiş ve olaylar Rust tarafında çağırana kalır; JavaScript'te three.js'in `AnimationMixer`'ı hepsini verir.
 
 ## glTF
-`rustgen_gltf::load_file("model.glb", &mut scene)`. GLB ve JSON, PNG/JPEG, beş PBR haritası, maske ve saydamlık, köşe rengi, iskelet, animasyon, nokta/yön ışığı, unlit, uv dönüşümü. Yok sayılan her özellik `Loaded::warnings`'e yazılır.
+`rustgen_gltf::load_file("model.glb", &mut scene)`. GLB ve JSON, PNG/JPEG, beş PBR haritası, maske ve saydamlık, köşe rengi, iskelet, morph hedefleri, animasyon, nokta/yön ışığı, unlit, uv dönüşümü. Yok sayılan her özellik `Loaded::warnings`'e yazılır.
 Deneme modelleri: `python3 -I bench/models/uret.py 500 2000`; karşılaştırma: `node run.mjs rustgen:static:@ozellik webgpu:static:@ozellik --shot=/tmp/x` ve `bench/fark.py`.
 
 ## Yok (henüz)
-Özel ton eğrisi, malzeme başına ortam haritası, küp/EXR/KTX2 harita, VSM ve basit gölge süzgeci, basamaklı gölge, morph, Draco/meshopt/KTX2, spot ışık, WebGL2 yedeği. JavaScript tarafının eksikleri: [js/README.md](js/README.md). Dokular CPU belleğinde de kalır.
+Özel ton eğrisi, malzeme başına ortam haritası, küp/EXR/KTX2 harita, VSM ve basit gölge süzgeci, basamaklı gölge, glTF'te renk ve teğet morph'u, Draco/meshopt/KTX2, spot ışık, WebGL2 yedeği. JavaScript tarafının eksikleri: [js/README.md](js/README.md). Dokular CPU belleğinde de kalır.
 
 Tasarım: `docs/TASARIM.md`. Lean ispatları: `.lean-algo/`. Gölgelendirme three.js'ten uyarlandı (MIT, `crates/rustgen-render/src/shaders/three-LICENSE`).

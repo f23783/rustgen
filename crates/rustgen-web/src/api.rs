@@ -2,9 +2,9 @@
 use crate::{Gpu, err};
 use rustgen_core::{
     Alpha, Backdrop, Environment, EnvironmentId, EnvironmentMap, Filter, Geometry, GeometryId,
-    Light, Map, Material, MaterialId, NONE, NodeId, PerspectiveCamera, Sampler, Scene, Shading,
-    Shadow, Side, Skin, SkinId, Texture, TextureId, ToneMapping, Transform, Vertex, VertexExt,
-    VertexSkin, Wrap,
+    Light, Map, Material, MaterialId, MorphTarget, NONE, NodeId, PerspectiveCamera, Sampler, Scene,
+    Shading, Shadow, Side, Skin, SkinId, Texture, TextureId, ToneMapping, Transform, Vertex,
+    VertexExt, VertexSkin, Wrap,
     animation::{ActionId, Animation, Channel, Clip, Interpolation, Layer, Mixer, Source, Track},
     environment::half,
     glam::{Affine3A, Mat4, Quat, Vec3, Vec4},
@@ -146,6 +146,15 @@ impl NativeGeometry {
     }
     pub fn index(&self) -> Vec<u32> {
         self.0.indices.clone()
+    }
+    pub fn morph_count(&self) -> usize {
+        self.0.morph.as_ref().map_or(0, |m| m.targets())
+    }
+    /// Köşe başına kayma; hedef o niteliği oynatmıyorsa boş. `attribute`: 0 konum, 1 normal.
+    pub fn morph_target(&self, target: usize, attribute: u32) -> Vec<f32> {
+        let t = self.0.morph.as_ref().unwrap().target(target);
+        let values = if attribute == 0 { t.position } else { t.normal };
+        values.into_flattened()
     }
 }
 
@@ -538,6 +547,7 @@ impl NativeScene {
         joints: Option<Vec<f32>>,
         weights: Option<Vec<f32>>,
         index: Option<Vec<u32>>,
+        morph: Vec<js_sys::Float32Array>,
     ) -> Result<(), JsError> {
         let count = position.len() / 3;
         let short = |values: &Option<Vec<f32>>, size| {
@@ -601,7 +611,40 @@ impl NativeScene {
                 })
                 .collect();
         }
+        // Hedef başına konum, normal ve renk kaymaları; oynamayan nitelik boş dizidir.
+        let targets = morph.as_chunks::<3>().0.iter().map(|[p, n, c]| {
+            let xyz = |a: &js_sys::Float32Array| a.to_vec().as_chunks::<3>().0.to_vec();
+            MorphTarget {
+                position: xyz(p),
+                normal: xyz(n),
+                color: c.to_vec().as_chunks::<4>().0.to_vec(),
+            }
+        });
+        let targets: Vec<_> = targets.collect();
+        let fits = |n: usize| n == 0 || n == count as usize;
+        if !targets
+            .iter()
+            .all(|t| fits(t.position.len()) && fits(t.normal.len()) && fits(t.color.len()))
+        {
+            return Err(JsError::new("morph hedeflerinin uzunluğu farklı"));
+        }
+        geometry.set_morph(&targets);
         self.put_geometry(id, Arc::new(geometry));
+        Ok(())
+    }
+    /// Kayıt: düğüm, ağırlık sayısı, ağırlıklar. `words`: kayıtların toplam uzunluğu.
+    pub fn set_weights(&mut self, words: usize) -> Result<(), JsError> {
+        let stage = Stage::take();
+        let mut rest = &stage[..words];
+        while let [id, count, tail @ ..] = rest {
+            let Some((values, next)) = tail.split_at_checked(*count as usize) else {
+                return Err(JsError::new("ağırlık kaydı bozuk"));
+            };
+            self.scene
+                .set_morph_weights(self.node(*id)?, 0, bytemuck::cast_slice(values))
+                .map_err(|e| JsError::new(&format!("{e:?}")))?;
+            rest = next;
+        }
         Ok(())
     }
     /// `joints`: düğüm numaraları, `NONE` boş kemik. `inverse`: kemik başına 16 sayı, sütun öncelikli.
@@ -749,6 +792,10 @@ impl NativeScene {
         });
     }
 
+    /// Morph ağırlıkları; yalnız deneme için.
+    pub fn weights(&self, id: u32) -> Result<Vec<f32>, JsError> {
+        Ok(self.scene.morph_weights(self.node(id)?).to_vec())
+    }
     /// Dünya matrisleri; yalnız deneme için.
     pub fn world(&mut self, id: u32) -> Result<Vec<f32>, JsError> {
         self.scene.update();
@@ -780,7 +827,12 @@ fn affine(m: &[f32; 16]) -> Affine3A {
     Affine3A::from_mat4(Mat4::from_cols_array(m))
 }
 
-const CHANNELS: [Channel; 3] = [Channel::Position, Channel::Rotation, Channel::Scale];
+const CHANNELS: [Channel; 4] = [
+    Channel::Position,
+    Channel::Rotation,
+    Channel::Scale,
+    Channel::Weights(0),
+];
 const INTERPOLATIONS: [Interpolation; 3] = [
     Interpolation::Step,
     Interpolation::Linear,
@@ -835,6 +887,8 @@ pub struct NativeMixer {
     mixer: Mixer,
     /// Hedef başına konum, dönüş ve ölçek bağı ya da `NONE`
     targets: Vec<[u32; 3]>,
+    /// Hedef ve dörderli ağırlık bağları
+    weights: Vec<(u32, Vec<u32>)>,
 }
 
 #[wasm_bindgen]
@@ -850,6 +904,39 @@ impl NativeMixer {
         let binding = self.mixer.bind(target as u32, CHANNELS[channel]);
         self.targets[target][channel] = binding;
         binding
+    }
+    /// Hedefin bütün ağırlıkları için `groups` tane dörtlü bağ; sıraları ardışıktır, ilkini döndürür.
+    pub fn bind_weights(&mut self, target: u32, groups: u32) -> u32 {
+        // `apply_mixer` yazmaz: değerler JS'teki diziden geçer.
+        let bind = |k| self.mixer.bind(NONE, Channel::Weights(k));
+        let bindings: Vec<_> = (0..groups).map(bind).collect();
+        let first = bindings[0];
+        self.weights.push((target, bindings));
+        first
+    }
+    /// `since` numaralı hesaptan sonra ağırlığı değişen hedefleri ara belleğe yazar: hedef, dörtlü sayısı, ağırlıklar.
+    /// Bir ağırlık değişince three.js'teki gibi hepsi yazılır. Toplam sözcük sayısını döndürür.
+    pub fn read_weights(&self, since: u32) -> usize {
+        let mut stage = Stage::take();
+        let mut n = 0;
+        for (target, bindings) in &self.weights {
+            if !bindings.iter().any(|&b| self.mixer.changed(b, since)) {
+                continue;
+            }
+            let values = bindings.iter().map(|&b| self.mixer.value(b).to_array());
+            let values = values.flatten().map(f32::to_bits);
+            let end = n + 2 + bindings.len() * 4;
+            if stage.len() < end {
+                stage.resize(end, 0);
+            }
+            let record = [*target, bindings.len() as u32].into_iter().chain(values);
+            stage[n..end]
+                .iter_mut()
+                .zip(record)
+                .for_each(|(w, v)| *w = v);
+            n = end;
+        }
+        n
     }
     /// Kayıt: bağ, özgün değer (4). Bağlar hesaba girmeye başlar.
     pub fn start(&mut self, count: usize) {
@@ -1065,7 +1152,8 @@ impl GltfAsset {
         let mut first = std::collections::HashMap::new();
         for (i, t) in tracks.iter().enumerate() {
             let owner = *first.entry(t.times.as_ptr()).or_insert(i as u32);
-            out.extend([t.target, t.channel as u32, t.interpolation as u32, owner]);
+            let channel = CHANNELS.iter().position(|c| *c == t.channel).unwrap() as u32;
+            out.extend([t.target, channel, t.interpolation as u32, owner]);
         }
         out
     }

@@ -52,6 +52,14 @@ Tarayıcıda darboğaz çizim komutu sayısıdır: komut başına ~0,17 µs, 200
 - **Palet GPU'dadır:** dünya matrisleri zaten orada olduğu için `dünya × ters bağlama` compute'ta çarpılır. Köşe shader'ı dört kemiği harmanlayıp düğümün dünya matrisi yerine koyar. Aynı geometrinin bütün kopyaları tek örnekli çizimdir.
 - **Görünürlük küresi** her karede duruştan hesaplanır: kemik başına bağlama küresi taşınır, kutuları birleştirilir (`blend_in_range`: ağırlıklı ortalama aralıktan çıkamaz). three.js küreyi bir kez, ilk duruşta hesaplar.
 
+## Morph hedefleri (v0.9)
+- **Sıkışık saklama** (`rustgen-core/src/morph.rs`): köşe başına bir bit haritası hangi hedeflerin onu oynattığını söyler, yalnız sıfırdan farklı kaymalar saklanır. Kaymanın yeri, haritada kendinden önceki bitlerin sayısıdır.
+- **Köşe shader'ı** bu haritayı mesh'in "ağırlığı sıfır değil" haritasıyla kesiştirir ve yalnız kesişimdeki kaymaları okur: köşe başına `5 + 3⌈T/32⌉ + (1+s)·|etkin ∩ köşeyi oynatan|` sözcük (s: 3 konum, 6 normalle, 10 renkle). three.js her köşede bütün ağırlıkları ve etkin her hedefi okur. İspat `LeanAlgo/Morph.lean`: sonuç aynı, 8 hedeften başlayarak hiçbir girdide daha çok okuma yok (altında en çok 7 sözcük fazla), okunan her kayma gerekli.
+- **Compute ile önceden hesaplamak** reddedildi: kopya başına ayrı köşe tamponu ister, örnekli çizimi böler ve ekranda olmayan kopyayı da hesaplar.
+- Mutlak hedefler yüklenirken kaymaya çevrilir; toplama sırası three.js'inkidir.
+- **Görünürlük:** küre `Σ|ağırlık| · hedefin en büyük kayması` kadar büyür (`displaced_within`). three.js küreyi ağırlıklardan bağımsız kurar; 1'i aşan ağırlıkta mesh erken silinebilir.
+- **Ağırlıklar** animasyonda dörderli bağlar olarak örneklenir (`Channel::Weights`), sonra mesh'in düz JS dizisine yazılır. Kemiklerdeki gibi wasm'da bırakılmaz: dizi başvurusu tutan kod (arayüz kaydırıcısı gibi) bayat değer görmesin. Değişen mesh'in ağırlıkları GPU'ya gider, `RenderBundle` yeniden kaydedilmez.
+
 ## Sınırlar
 README'deki listeye bak. Örnekli yolda aynı geometrinin örnek sırası atomiktir: aynı geometrinin tam çakışan opak örnekleri titreyebilir. Kümeli yolda sıra sabittir.
 

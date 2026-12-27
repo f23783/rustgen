@@ -1,11 +1,14 @@
 use rustgen_core::{Alpha, CAST, Material, MeshRef, NONE, Shading, Side};
 use wgpu::util::DrawIndexedIndirectArgs as Draw;
 
+pub const MORPH: usize = 1 << (usize::BITS - 3);
+pub const DEFORM: usize = MORPH | SKIN;
 pub const SKIN: usize = 1 << (usize::BITS - 2);
 pub const BLEND: usize = 1 << (usize::BITS - 1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Variant {
+    pub morph: bool,
     pub skin: bool,
     pub standard: bool,
     pub double: bool,
@@ -21,6 +24,7 @@ impl Variant {
     pub fn new(m: &Material) -> Self {
         let maps = m.maps();
         Self {
+            morph: false,
             skin: false,
             standard: m.shading == Shading::Standard,
             double: m.side == Side::Double,
@@ -63,8 +67,9 @@ impl Layout {
         }
     }
 
+    #[cfg(test)]
     pub fn rebuild(&mut self, meshes: &[MeshRef], variants: &[usize], geometry_draws: &[Draw]) {
-        self.group(meshes, variants, geometry_draws, true);
+        self.group(meshes, variants, geometry_draws, true, &[]);
     }
 
     // Changing a map set or shading variant does not change transparent membership.
@@ -74,6 +79,7 @@ impl Layout {
         variants: &[usize],
         geometry_draws: &[Draw],
         collect_transparent: bool,
+        geometries: &[std::sync::Arc<rustgen_core::Geometry>],
     ) {
         let width = variants
             .iter()
@@ -154,7 +160,8 @@ impl Layout {
             if *group == NONE {
                 *group = self.draws.len() as u32;
                 self.draws.push(geometry_draws[geometry]);
-                self.variants.push(key);
+                let morph = geometries.get(geometry).is_some_and(|g| g.morph.is_some());
+                self.variants.push(if morph { key | MORPH } else { key });
                 self.bases.push(0);
             }
             self.bases[*group as usize] += 1;
@@ -232,7 +239,7 @@ mod tests {
         assert_eq!(layout.node_batch, [0, 1, 2, 3, 0, NONE]);
         assert_eq!(layout.bases, [0, 2, 3, 4]);
         assert_eq!(layout.transparent, [5]);
-        layout.group(&meshes, &[1, 1, 257, BLEND], &draws, false);
+        layout.group(&meshes, &[1, 1, 257, BLEND], &draws, false, &[]);
         assert_eq!(layout.node_batch, [0, 0, 1, 2, 0, NONE]);
         assert_eq!(layout.transparent, [5]);
     }

@@ -238,6 +238,13 @@ pub(super) fn read(bytes: &[u8], resolve: &mut Resolver<'_>) -> Result<Document,
         .flatten()
         .map(ExtraTransforms::read)
         .collect::<Result<_, _>>()?;
+    let colored = raw["meshes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|m| m["primitives"].as_array().into_iter().flatten())
+        .flat_map(|p| p["targets"].as_array().into_iter().flatten())
+        .any(|t| !t["COLOR_0"].is_null());
     // Ayrı okunur: KHR_animation_pointer gibi yeni hedefler bütün dosyayı geçersiz kılmasın.
     let animations = raw
         .as_object_mut()
@@ -264,6 +271,9 @@ pub(super) fn read(bytes: &[u8], resolve: &mut Resolver<'_>) -> Result<Document,
         .filter(|s| !supported(s))
         .map(|s| format!("Desteklenmeyen eklenti: {s}"))
         .collect();
+    if colored {
+        warnings.push("Morph renk hedefi atlandı".into());
+    }
     let model = gltf::Document::from_json_without_validation(root);
     let mut bin = glb.and_then(|g| g.bin);
     let mut buffers = Vec::new();

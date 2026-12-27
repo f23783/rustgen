@@ -65,6 +65,8 @@ pub struct Loaded {
     pub camera_nodes: Vec<usize>,
     /// Her glTF iskeletinin sahnedeki numarası
     pub skins: Vec<SkinId>,
+    /// Morph hedefli her sahne mesh'i ve glTF düğümü. Çok parçalı mesh'te bir düğümün ağırlık izi hepsine uygulanır.
+    pub morph_nodes: Vec<(usize, NodeId)>,
     /// Yok sayılan her özellik için bir satır
     pub warnings: Vec<String>,
 }

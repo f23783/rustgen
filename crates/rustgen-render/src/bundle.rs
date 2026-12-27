@@ -8,11 +8,13 @@ pub struct Command {
     pub base: u32,
     pub ext: bool,
     pub skin: bool,
+    pub morph: bool,
 }
 
 #[derive(Default, PartialEq)]
 pub struct Commands {
     pub list: Vec<Command>,
+    morph: Option<gpu::BindGroup>,
     skin: Option<(gpu::BindGroup, gpu::Buffer)>,
     pub clusters: Option<crate::clustered::Draws>,
     pub instanced: usize,
@@ -36,6 +38,10 @@ impl Commands {
             }
         }
         Self {
+            morph: list
+                .iter()
+                .any(|cmd| cmd.morph)
+                .then(|| b.morph.as_ref().unwrap().bind.clone()),
             skin: list.iter().any(|cmd| cmd.skin).then(|| b.skin_draw()),
             list,
             instanced,
@@ -79,8 +85,9 @@ impl Opaque {
             layout,
             cache.clusters.main.as_ref(),
             |key, base, clusters| {
-                let class = cache.by_key[key & !crate::layout::SKIN];
+                let class = cache.by_key[key & !crate::layout::DEFORM];
                 let mut v = class.variant;
+                v.morph = key & crate::layout::MORPH != 0;
                 v.skin = key & crate::layout::SKIN != 0;
                 let pipeline = pipelines.ensure(device, v, false, format, clusters);
                 if v.ext && clusters.is_none() && ext.is_none() {
@@ -92,6 +99,7 @@ impl Opaque {
                     base,
                     ext: v.ext && clusters.is_none(),
                     skin: v.skin,
+                    morph: v.morph,
                 }
             },
         );
@@ -157,6 +165,9 @@ pub fn record(
         }
         if let Some(maps) = &cmd.maps {
             encoder.set_bind_group(1, maps, &[]);
+        }
+        if cmd.morph {
+            encoder.set_bind_group(3, commands.morph.as_ref().unwrap(), &[]);
         }
         if cmd.skin {
             let (bind, weights) = commands.skin.as_ref().unwrap();

@@ -78,7 +78,9 @@ impl Data {
     pub fn invalidate_geometry(&mut self) {
         self.ranges.clear();
         self.spheres.clear();
-        self.uploaded = None;
+        if let Some(old) = self.uploaded.take() {
+            old.destroy();
+        }
     }
 
     fn geometry(
@@ -144,7 +146,12 @@ impl Data {
                     // the world-space tail of the geometry sphere buffer.
                     let dst = scene.geometries().len() as u32 + jobs.len() as u32;
                     self.meshes[slot].visible = dst + 2;
-                    jobs.push([skin.0, range.start, range.end, dst]);
+                    jobs.push([
+                        skin.0,
+                        range.start,
+                        range.end,
+                        if b.morph.is_some() { slot as u32 } else { dst },
+                    ]);
                 }
             }
             upload.replace(&mut b.meshes, self.refs(scene));
@@ -158,10 +165,16 @@ impl Data {
                 upload.write(&b.geometries, 0, local);
             }
             let jobs = storage(upload, "skin jobs", &jobs);
+            if b.skin
+                .as_ref()
+                .is_some_and(|s| s.morph != b.morph.is_some())
+            {
+                b.skin = None;
+            }
             if let Some(skin) = &mut b.skin {
                 std::mem::replace(&mut skin.jobs, jobs).destroy();
             } else {
-                b.skin = Some(Box::new(Gpu::new(upload.device, jobs)));
+                b.skin = Some(Box::new(Gpu::new(upload.device, jobs, b.morph.is_some())));
                 upload.rebind = true;
             }
         }
@@ -171,6 +184,7 @@ impl Data {
                 &b.worlds,
                 &b.geometries,
                 self.uploaded.as_ref().unwrap(),
+                b.morph.as_ref().map(|m| (&m.state, &b.meshes)),
                 upload,
             );
         }
@@ -184,7 +198,7 @@ impl Data {
         }
     }
 
-    pub fn bounds(&self, scene: &Scene, geometry: usize, skin: &Skin) -> (Vec3, f32) {
+    pub fn bounds(&self, scene: &Scene, geometry: usize, skin: &Skin, reach: f32) -> (Vec3, f32) {
         let range = &self.ranges[geometry];
         let mut lo = Vec3::INFINITY;
         let mut hi = Vec3::NEG_INFINITY;
@@ -205,7 +219,7 @@ impl Data {
             let p = w.transform_point3(inv.transform_point3(s.center.into()));
             // Satır boyları: taşınan kürenin eksen başına tam uzanımı.
             let axes = (w.matrix3 * inv.matrix3).transpose();
-            let r = s.radius
+            let r = (s.radius + reach)
                 * Vec3::new(
                     axes.x_axis.length(),
                     axes.y_axis.length(),
@@ -279,22 +293,26 @@ pub struct Gpu {
     palette: Compute,
     bounds: Compute,
     jobs: Buffer,
+    morph: bool,
     /// Son kurulan listeler. Tarayıcıda bırakılan tampon çöp toplayıcıyı bekler; her yapı değişiminde birikmesin.
     lists: Vec<Buffer>,
 }
 
+impl Drop for Gpu {
+    fn drop(&mut self) {
+        self.jobs.destroy();
+        for buffer in &self.lists {
+            buffer.destroy();
+        }
+    }
+}
+
 impl Gpu {
-    fn new(device: &gpu::Device, jobs: Buffer) -> Self {
+    fn new(device: &gpu::Device, jobs: Buffer, morph: bool) -> Self {
+        let source = crate::shaders::pose(morph);
         let shader = device.create_shader_module(gpu::ShaderModuleDescriptor {
             label: Some("skin"),
-            source: gpu::ShaderSource::Wgsl(
-                concat!(
-                    include_str!("shaders/frame.wgsl"),
-                    include_str!("shaders/common.wgsl"),
-                    include_str!("shaders/pose.wgsl")
-                )
-                .into(),
-            ),
+            source: gpu::ShaderSource::Wgsl(source),
         });
         let layout = device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
             label: Some("skin"),
@@ -310,7 +328,8 @@ impl Gpu {
             }),
         });
         Self {
-            cull: crate::pipeline::cull_pipeline(device, "cull", true),
+            cull: crate::pipeline::cull_pipeline(device, "cull", true, false),
+            morph,
             layout,
             draw: None,
             palette: Compute::new(device, &shader, "pose"),
@@ -326,6 +345,7 @@ impl Gpu {
         worlds: &Buffer,
         geometries: &Buffer,
         spheres: &Buffer,
+        morph: Option<(&Buffer, &Buffer)>,
         upload: &mut Upload<'_>,
     ) {
         let mut ranges = Vec::new();
@@ -366,17 +386,18 @@ impl Gpu {
             count,
             &[buffer(1, worlds), buffer(3, &joints), buffer(4, &palette)],
         );
-        self.bounds.bind(
-            device,
-            (self.jobs.size() / 16) as u32,
-            &[
-                buffer(4, &palette),
-                buffer(5, &ranges),
-                buffer(6, &self.jobs),
-                buffer(7, spheres),
-                buffer(8, geometries),
-            ],
-        );
+        let mut entries = vec![
+            buffer(4, &palette),
+            buffer(5, &ranges),
+            buffer(6, &self.jobs),
+            buffer(7, spheres),
+            buffer(8, geometries),
+        ];
+        if let Some((state, meshes)) = morph {
+            entries.extend([buffer(2, meshes), buffer(12, state)]);
+        }
+        self.bounds
+            .bind(device, (self.jobs.size() / 16) as u32, &entries);
         self.draw = Some(device.create_bind_group(&gpu::BindGroupDescriptor {
             label: Some("skin"),
             layout: &self.layout,
@@ -384,9 +405,11 @@ impl Gpu {
         }));
     }
 
-    pub fn run(&self, encoder: &mut gpu::CommandEncoder) {
+    pub fn run(&self, encoder: &mut gpu::CommandEncoder, world: bool) {
         let mut pass = encoder.begin_compute_pass(&Default::default());
-        self.palette.run(&mut pass);
+        if world {
+            self.palette.run(&mut pass);
+        }
         self.bounds.run(&mut pass);
     }
 }
@@ -446,7 +469,7 @@ mod tests {
             inverse_bind: vec![Affine3A::IDENTITY; 2],
             joints,
         };
-        let (center, radius) = data.bounds(&scene, 0, &skin);
+        let (center, radius) = data.bounds(&scene, 0, &skin, 0.);
         for (v, s) in g.vertices.iter().zip(&g.skin) {
             let world = scene.world(skin.joints[s.joints[0] as usize].unwrap());
             let p = world.transform_point3(v.position.into());

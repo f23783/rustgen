@@ -1,7 +1,7 @@
 //! Kare animasyonu: klip örnekleme ve karıştırma. Formüller three.js r188 `Interpolant`, `PropertyMixer` ve `GLTFCubicSplineInterpolant`.
 //! Zamanı, döngüyü ve ağırlığı çağıran belirler; burası yalnız "şu klipler şu anda, şu ağırlıkla" sorusunu yanıtlar.
 use crate::{NodeId, Scene, trig::sin_cos};
-use glam::{Quat, Vec3, Vec4, Vec4Swizzles};
+use glam::{Quat, Vec4, Vec4Swizzles};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -9,6 +9,8 @@ pub enum Channel {
     Position,
     Rotation,
     Scale,
+    /// Dört morph ağırlığı: `4k`'dan başlayan. İzde ilk dörtlüyü gösterir; iz hepsini taşır.
+    Weights(u32),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Interpolation {
@@ -17,17 +19,23 @@ pub enum Interpolation {
     /// glTF: her anahtarda giriş teğeti, değer, çıkış teğeti
     CubicSpline,
 }
+impl Interpolation {
+    /// Anahtar başına değer satırı.
+    fn rows(self) -> usize {
+        if self == Self::CubicSpline { 3 } else { 1 }
+    }
+}
 
 /// Bir hedefin bir özelliğinin anahtarları.
 #[derive(Clone, Debug)]
 pub struct Track {
-    /// Hedefin sırası: glTF'te düğüm numarası.
+    /// Hedefin sırası: glTF'te düğüm numarası
     pub target: u32,
     pub channel: Channel,
     pub interpolation: Interpolation,
     /// Artan, saniye
     pub times: Arc<[f32]>,
-    /// Anahtar başına konum/ölçekte 3, dönüşte 4 sayı; `CubicSpline`'da üç katı
+    /// Anahtar başına konum/ölçekte 3, dönüşte 4, ağırlıkta hedef sayısı kadar sayı; `CubicSpline`'da üç katı
     pub values: Arc<[f32]>,
 }
 
@@ -42,14 +50,14 @@ pub struct Animation {
 struct Group {
     interpolation: Interpolation,
     times: Arc<[f32]>,
-    /// Klipteki sıraları; önce dönüşler
+    /// Klip kanalları; önce dönüşler
     tracks: Vec<u32>,
     rotations: usize,
     /// Satır başına `tracks.len()` değer; `CubicSpline`'da anahtar başına üç satır
     rows: Vec<Vec4>,
 }
 
-/// Örneklemeye hazır klip. Kanal sırası `new`'e verilen sıradır.
+/// Örneklemeye hazır klip. Kanal sırası `new`'e verilen sıradır; ağırlık izi her dört hedefte bir kanal açar.
 #[derive(Debug)]
 pub struct Clip {
     groups: Vec<Group>,
@@ -66,22 +74,30 @@ pub enum ClipError {
 
 impl Clip {
     pub fn new(tracks: &[Track]) -> Result<Self, ClipError> {
-        let mut groups: Vec<Group> = Vec::new();
+        /// Bir izin tek `Vec4`'e sığan parçası.
+        struct Column<'a> {
+            track: &'a Track,
+            size: usize,
+            part: std::ops::Range<usize>,
+            channel: u32,
+        }
+        let mut groups: Vec<(Group, Vec<Column<'_>>)> = Vec::new();
+        let mut channels = Vec::new();
         for (i, t) in tracks.iter().enumerate() {
-            let size = if t.channel == Channel::Rotation { 4 } else { 3 };
-            let keys = if t.interpolation == Interpolation::CubicSpline {
-                3
-            } else {
-                1
+            let rows = t.times.len() * t.interpolation.rows();
+            let size = match t.channel {
+                Channel::Rotation => 4,
+                Channel::Position | Channel::Scale => 3,
+                Channel::Weights(_) => t.values.len().checked_div(rows).unwrap_or(0),
             };
-            if t.times.is_empty() || t.values.len() != t.times.len() * size * keys {
+            if rows == 0 || size == 0 || t.values.len() != rows * size {
                 return Err(ClipError::Length(i));
             }
             if !t.times.iter().all(|t| t.is_finite()) || !t.times.is_sorted() {
                 return Err(ClipError::Times(i));
             }
             // Aynı dizi çoğu zaman aynı bellektir; içerik yalnız uzunluk ve uçlar tutarsa karşılaştırılır.
-            let same = |g: &Group| {
+            let same = |(g, _): &(Group, _)| {
                 g.interpolation == t.interpolation
                     && (Arc::ptr_eq(&g.times, &t.times)
                         || g.times.len() == t.times.len()
@@ -89,36 +105,47 @@ impl Clip {
                             && g.times == t.times)
             };
             let at = groups.iter().rposition(same).unwrap_or_else(|| {
-                groups.push(Group {
+                let group = Group {
                     interpolation: t.interpolation,
                     times: t.times.clone(),
                     tracks: Vec::new(),
                     rotations: 0,
                     rows: Vec::new(),
-                });
+                };
+                groups.push((group, Vec::new()));
                 groups.len() - 1
             });
-            groups[at].tracks.push(i as u32);
-        }
-        for g in &mut groups {
-            let rotation = |&i: &u32| tracks[i as usize].channel == Channel::Rotation;
-            g.tracks.sort_by_key(|i| !rotation(i));
-            g.rotations = g.tracks.iter().filter(|i| rotation(i)).count();
-            let width = g.tracks.len();
-            let first = &tracks[g.tracks[0] as usize];
-            let rows = first.values.len() / if g.rotations > 0 { 4 } else { 3 };
-            g.rows = vec![Vec4::ZERO; rows * width];
-            for (column, &i) in g.tracks.iter().enumerate() {
-                let size = if column < g.rotations { 4 } else { 3 };
-                for (row, v) in tracks[i as usize].values.chunks_exact(size).enumerate() {
-                    let w = v.get(3).copied().unwrap_or(0.0);
-                    g.rows[row * width + column] = Vec4::new(v[0], v[1], v[2], w);
-                }
+            for start in (0..size).step_by(4) {
+                groups[at].1.push(Column {
+                    track: t,
+                    size,
+                    part: start..size.min(start + 4),
+                    channel: channels.len() as u32,
+                });
+                let channel = match t.channel {
+                    Channel::Weights(first) => Channel::Weights(first + start as u32 / 4),
+                    other => other,
+                };
+                channels.push((t.target, channel));
             }
         }
+        let groups = groups.into_iter().map(|(mut g, mut columns)| {
+            columns.sort_by_key(|c| c.track.channel != Channel::Rotation);
+            g.rotations = columns.partition_point(|c| c.track.channel == Channel::Rotation);
+            g.tracks = columns.iter().map(|c| c.channel).collect();
+            let width = columns.len();
+            g.rows = vec![Vec4::ZERO; g.times.len() * g.interpolation.rows() * width];
+            for (at, c) in columns.iter().enumerate() {
+                for (row, v) in c.track.values.chunks_exact(c.size).enumerate() {
+                    let v = &v[c.part.clone()];
+                    g.rows[row * width + at].as_mut()[..v.len()].copy_from_slice(v);
+                }
+            }
+            g
+        });
         Ok(Self {
-            groups,
-            channels: tracks.iter().map(|t| (t.target, t.channel)).collect(),
+            groups: groups.collect(),
+            channels,
         })
     }
     /// Kanal başına hedef ve özellik.
@@ -380,11 +407,14 @@ impl Mixer {
     pub fn apply(&self, scene: &mut Scene, since: u32, node: impl Fn(u32) -> Option<NodeId>) {
         for b in self.bindings.iter().filter(|b| b.live && b.changed > since) {
             if let Some(id) = node(b.target) {
-                let t = scene.transform_mut(id);
+                let v = b.value;
                 match b.channel {
-                    Channel::Position => t.position = b.value.xyz(),
-                    Channel::Rotation => t.rotation = Quat::from_vec4(b.value),
-                    Channel::Scale => t.scale = b.value.xyz(),
+                    Channel::Position => scene.transform_mut(id).position = v.xyz(),
+                    Channel::Rotation => scene.transform_mut(id).rotation = Quat::from_vec4(v),
+                    Channel::Scale => scene.transform_mut(id).scale = v.xyz(),
+                    Channel::Weights(k) => scene
+                        .set_morph_weights(id, k as usize * 4, &v.to_array())
+                        .expect("geçersiz düğüm"),
                 }
             }
         }
@@ -437,13 +467,19 @@ impl Binding {
     }
 }
 
-/// `Vec4` olarak saklanan bir dönüşüm bileşeni.
-pub fn pack(t: &crate::Transform, channel: Channel) -> Vec4 {
-    let v = |v: Vec3| v.extend(0.0);
+/// Düğümün şimdiki değeri; `Mixer::set_live`'ın `original`'ı. Panik: geçersiz tutamaç.
+pub fn current(scene: &Scene, id: NodeId, channel: Channel) -> Vec4 {
+    let t = scene.transform(id);
     match channel {
-        Channel::Position => v(t.position),
+        Channel::Position => t.position.extend(0.0),
         Channel::Rotation => t.rotation.into(),
-        Channel::Scale => v(t.scale),
+        Channel::Scale => t.scale.extend(0.0),
+        Channel::Weights(k) => {
+            let w = scene.morph_weights(id);
+            Vec4::from_array(std::array::from_fn(|i| {
+                w.get(k as usize * 4 + i).copied().unwrap_or(0.0)
+            }))
+        }
     }
 }
 

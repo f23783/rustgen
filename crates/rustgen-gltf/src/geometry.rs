@@ -4,7 +4,7 @@ use gltf::{
     accessor::{DataType, Dimensions},
     mesh::Mode,
 };
-use rustgen_core::{Geometry, Vertex, VertexExt, VertexSkin};
+use rustgen_core::{Geometry, MorphTarget, Vertex, VertexExt, VertexSkin};
 
 pub(super) fn views<'a>(
     model: &gltf::Document,
@@ -203,6 +203,10 @@ pub(super) fn build(
         .checked_mul(vertex_bytes)
         .and_then(|b| budget.checked_sub(b))
         .and_then(|left| left.checked_sub(n.checked_mul(index_bytes)?))
+        .and_then(|left| {
+            let each = count.checked_mul(size_of::<[[f32; 3]; 2]>())?;
+            left.checked_sub(each.checked_mul(p.morph_targets().len())?)
+        })
         .ok_or_else(|| invalid("Geometri bellek sınırı"))?;
     let mut vertices = vec![
         Vertex {
@@ -320,5 +324,32 @@ pub(super) fn build(
         };
     }
     geometry.skin = skin;
+    geometry.set_morph(&morph_targets(p, views, count)?);
     Ok(geometry)
+}
+
+/// three.js gibi: teğet hedefi yok sayılır, normali olmayan geometride normal hedefi de.
+fn morph_targets(
+    p: &Primitive<'_>,
+    views: &[&[u8]],
+    count: usize,
+) -> Result<Vec<MorphTarget>, Error> {
+    let read = |a: Option<Accessor<'_>>| {
+        let Some(a) = a else { return Ok(Vec::new()) };
+        if a.count() != count {
+            return Err(invalid("Morph hedefi boyutu"));
+        }
+        let values = floats(&a, views, Dimensions::Vec3)?;
+        Ok(values.as_chunks::<3>().0.to_vec())
+    };
+    let smooth = p.get(&Semantic::Normals).is_some();
+    p.morph_targets()
+        .map(|t| {
+            Ok(MorphTarget {
+                position: read(t.positions())?,
+                normal: read(t.normals().filter(|_| smooth))?,
+                color: Vec::new(),
+            })
+        })
+        .collect()
 }

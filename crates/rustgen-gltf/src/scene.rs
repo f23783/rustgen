@@ -118,12 +118,13 @@ impl Objects {
     }
 }
 
-struct Node {
+struct Node<'a> {
     index: usize,
     parent: Option<usize>,
     local: Transform,
     mesh: Option<usize>,
     skin: Option<usize>,
+    weights: &'a [f32],
 }
 
 #[derive(Default)]
@@ -186,6 +187,10 @@ pub(super) fn instantiate(
             local,
             mesh: node.mesh().map(|m| m.index()),
             skin: node.skin().map(|s| s.index()),
+            weights: node
+                .weights()
+                .or_else(|| node.mesh()?.weights())
+                .unwrap_or_default(),
         });
         let Some(mesh) = node.mesh() else { continue };
         if meshes.contains_key(&mesh.index()) {
@@ -203,14 +208,14 @@ pub(super) fn instantiate(
                 objects.warnings.push(format!("{:?} atlandı", p.mode()));
                 continue;
             }
-            if p.morph_targets().next().is_some() {
-                objects.warnings.push("Morph hedefleri atlandı".into());
-            }
             let key = (
                 p.mode().as_gl_enum(),
                 p.indices().map(|a| a.index()),
                 p.attributes()
                     .map(|(s, a)| (s, a.index()))
+                    .collect::<Vec<_>>(),
+                p.morph_targets()
+                    .map(|t| [t.positions(), t.normals()].map(|a| a.map(|a| a.index())))
                     .collect::<Vec<_>>(),
             );
             let geometry = if let Some(&id) = geometry_ids.get(&key) {
@@ -231,6 +236,12 @@ pub(super) fn instantiate(
                     id
                 });
             built.parts.push((geometry, material));
+        }
+        let mut counts = mesh.primitives().map(|p| p.morph_targets().len());
+        let first = counts.next();
+        if counts.any(|n| Some(n) != first) {
+            let w = "Mesh parçalarının morph hedef sayısı farklı";
+            objects.warnings.push(w.into());
         }
         meshes.insert(mesh.index(), built);
     }
@@ -268,6 +279,7 @@ pub(super) fn instantiate(
     // Tek mesh binlerce düğümden kullanıldığında oluşacak çocukları da
     // sahneye yazmadan önce sınırla.
     let mut remaining = 1usize << 20;
+    let mut weights = 1usize << 25;
     for n in &order {
         let children = n
             .mesh
@@ -277,6 +289,12 @@ pub(super) fn instantiate(
         remaining = remaining
             .checked_sub(1 + children)
             .ok_or_else(|| invalid("Düğüm sayısı"))?;
+        weights = n
+            .weights
+            .len()
+            .checked_mul(1 + children)
+            .and_then(|w| weights.checked_sub(w))
+            .ok_or_else(|| invalid("Morph ağırlığı sayısı"))?;
     }
 
     // Bundan sonra dosya okunmaz. Kaynakları planlandıkları sırada ekle.
@@ -292,6 +310,7 @@ pub(super) fn instantiate(
     scene.lights.extend(objects.lights);
     let root = scene.add_group(None, Transform::default());
     let mut nodes = vec![None; seen.len()];
+    let mut morph_nodes = Vec::new();
     let first_skin = scene.skins().len() as u32;
     let ids: Vec<_> = skins
         .iter()
@@ -305,7 +324,13 @@ pub(super) fn instantiate(
     for n in order {
         let parent = n.parent.and_then(|i| nodes[i]).or(Some(root));
         let mesh = n.mesh.map(|i| &meshes[&i]);
-        let skin = |scene: &mut Scene, id, g: GeometryId| {
+        let mut part = |scene: &mut Scene, id, g: GeometryId| {
+            if let Some(m) = &scene.geometries()[g.0 as usize].morph {
+                let weights = &n.weights[..n.weights.len().min(m.targets())];
+                morph_nodes.push((n.index, id));
+                let written = scene.set_morph_weights(id, 0, weights);
+                written.expect("canlı düğüm");
+            }
             // Kemikler sonra gelebilir; iskelet bütün düğümler eklenince doldurulur.
             if let Some(i) = n.skin
                 && !scene.geometries()[g.0 as usize].skin.is_empty()
@@ -319,14 +344,14 @@ pub(super) fn instantiate(
             && let &[(g, mat)] = m.parts.as_slice()
         {
             let id = scene.add_mesh(parent, n.local, g, mat);
-            skin(scene, id, g);
+            part(scene, id, g);
             id
         } else {
             let id = scene.add_group(parent, n.local);
             if let Some(m) = mesh {
                 for &(g, mat) in &m.parts {
-                    let part = scene.add_mesh(Some(id), Transform::default(), g, mat);
-                    skin(scene, part, g);
+                    let child = scene.add_mesh(Some(id), Transform::default(), g, mat);
+                    part(scene, child, g);
                 }
             }
             id
@@ -344,6 +369,7 @@ pub(super) fn instantiate(
         root,
         nodes,
         skins: ids,
+        morph_nodes,
         node_names: model.nodes().map(|n| n.name().map(str::to_owned)).collect(),
         material_names,
         light_nodes: objects.light_nodes,

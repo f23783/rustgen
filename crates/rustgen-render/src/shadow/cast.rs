@@ -29,6 +29,7 @@ impl From<&Material> for Caster {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Variant {
     skin: bool,
+    morph: bool,
     double: bool,
     uv: Option<u32>,
 }
@@ -52,6 +53,7 @@ impl Caster {
             .set(device, maps, [map, None, None, None, None]);
         let variant = Variant {
             skin: false,
+            morph: false,
             double: self.double,
             uv: map.map(|m| m.uv_set),
         };
@@ -150,8 +152,13 @@ impl Casters {
                 self.classes.len() - 1
             }));
         }
-        self.layout
-            .group(cache.skin.refs(scene), &keys, &cache.geometry_draws, false);
+        self.layout.group(
+            cache.skin.refs(scene),
+            &keys,
+            &cache.geometry_draws,
+            false,
+            scene.geometries(),
+        );
     }
 }
 
@@ -163,7 +170,7 @@ pub struct CastPipelines {
 }
 
 impl CastPipelines {
-    pub fn new(device: &gpu::Device, skin: Option<&crate::skin::Gpu>) -> Self {
+    pub fn new(device: &gpu::Device, b: &crate::Buffers) -> Self {
         use gpu::ShaderStages as Stage;
         let entries = [
             Stage::VERTEX_FRAGMENT,
@@ -189,18 +196,7 @@ impl CastPipelines {
             label: Some("shadow draw"),
             entries: &entries,
         });
-        let mut source = std::borrow::Cow::Borrowed(concat!(
-            include_str!("../shaders/frame.wgsl"),
-            include_str!("../shaders/common.wgsl"),
-            include_str!("../shaders/cluster.wgsl"),
-            include_str!("../shaders/cast.wgsl")
-        ));
-        if skin.is_some() {
-            source.to_mut().push_str(concat!(
-                include_str!("../shaders/skin.wgsl"),
-                include_str!("../shaders/skin_cast.wgsl")
-            ));
-        }
+        let source = crate::shaders::cast(b.skin.is_some(), b.morph.is_some());
         let module = device.create_shader_module(gpu::ShaderModuleDescriptor {
             label: Some("cast"),
             source: gpu::ShaderSource::Wgsl(source),
@@ -208,7 +204,7 @@ impl CastPipelines {
         Self {
             layout,
             module,
-            skin: skin.map(|s| s.layout.clone()),
+            skin: b.skin.as_ref().map(|s| s.layout.clone()),
             pipelines: HashMap::new(),
         }
     }
@@ -226,7 +222,8 @@ impl CastPipelines {
             &casters.layout,
             cache.clusters.shadow.as_ref(),
             |key, base, clusters| {
-                let (mut variant, set) = casters.classes[key & !crate::layout::SKIN];
+                let (mut variant, set) = casters.classes[key & !crate::layout::DEFORM];
+                variant.morph = key & crate::layout::MORPH != 0;
                 variant.skin = key & crate::layout::SKIN != 0;
                 let pipeline = self
                     .pipelines
@@ -238,6 +235,10 @@ impl CastPipelines {
                             &self.layout,
                             maps,
                             variant,
+                            b.morph
+                                .as_ref()
+                                .filter(|_| variant.morph)
+                                .map(|m| &m.layout),
                             if variant.skin {
                                 self.skin.as_ref()
                             } else {
@@ -250,6 +251,7 @@ impl CastPipelines {
                     maps: set.map(|id| cache.textures.groups[id].clone()),
                     base,
                     skin: variant.skin,
+                    morph: variant.morph,
                     ext: clusters.is_none() && variant.uv == Some(1),
                 }
             },
@@ -263,13 +265,16 @@ fn create_pipeline(
     layout: &gpu::BindGroupLayout,
     maps: &gpu::BindGroupLayout,
     v: Variant,
+    morph: Option<&gpu::BindGroupLayout>,
     extra: Option<&gpu::BindGroupLayout>,
 ) -> gpu::RenderPipeline {
     let masked = v.uv.is_some();
-    let layouts = [Some(layout), masked.then_some(maps), extra];
+    let layouts = [Some(layout), masked.then_some(maps), extra, morph];
     let layout = device.create_pipeline_layout(&gpu::PipelineLayoutDescriptor {
         label: Some("cast"),
-        bind_group_layouts: &layouts[..if extra.is_some() {
+        bind_group_layouts: &layouts[..if v.morph {
+            4
+        } else if extra.is_some() {
             3
         } else {
             1 + usize::from(masked)
@@ -315,20 +320,28 @@ fn create_pipeline(
         buffers[count] = Some(crate::skin::vertex_layout());
         count += 1;
     }
+    let entry = match (extra.is_some(), v.uv) {
+        (_, None) if v.skin => "skinned_solid",
+        (_, Some(_)) if v.skin => "skinned_masked",
+        (false, None) => "solid",
+        (false, Some(_)) => "masked",
+        (true, None) => "clustered_solid",
+        (true, Some(1)) => "clustered_masked_ext",
+        (true, Some(_)) => "clustered_masked",
+    };
+    let name;
+    let entry = if v.morph {
+        name = format!("morph_{entry}");
+        &name
+    } else {
+        entry
+    };
     device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
         label: Some("cast"),
         layout: Some(&layout),
         vertex: gpu::VertexState {
             module,
-            entry_point: Some(match (extra.is_some(), v.uv) {
-                (_, None) if v.skin => "skinned_solid",
-                (_, Some(_)) if v.skin => "skinned_masked",
-                (false, None) => "solid",
-                (false, Some(_)) => "masked",
-                (true, None) => "clustered_solid",
-                (true, Some(1)) => "clustered_masked_ext",
-                (true, Some(_)) => "clustered_masked",
-            }),
+            entry_point: Some(entry),
             compilation_options: Default::default(),
             buffers: if extra.is_some() && !v.skin {
                 &[]

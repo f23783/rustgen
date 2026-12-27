@@ -22,12 +22,14 @@ struct Recording {
 
 pub struct Shadows {
     pub skinned: bool,
+    pub morph: bool,
     pub sampling: Sampling,
     casters: Casters,
     pipelines: CastPipelines,
     cull: gpu::ComputePipeline,
     batches: Batches,
     frames: gpu::Buffer,
+    write_frames: bool,
     stride: u64,
     resources: Vec<gpu::Buffer>,
     commands: Commands,
@@ -36,17 +38,24 @@ pub struct Shadows {
 }
 
 impl Shadows {
-    pub fn new(device: &gpu::Device, skin: Option<&crate::skin::Gpu>) -> Self {
+    pub fn new(device: &gpu::Device, b: &Buffers) -> Self {
         let stride = (size_of::<Frame>() as u64).next_multiple_of(u64::from(
             device.limits().min_uniform_buffer_offset_alignment,
         ));
         Self {
-            skinned: skin.is_some(),
+            skinned: b.skin.is_some(),
+            morph: b.morph.is_some(),
             sampling: Sampling::new(device),
             casters: Casters::new(),
-            pipelines: CastPipelines::new(device, skin),
-            cull: crate::pipeline::cull_pipeline(device, "cull_shadow", skin.is_some()),
+            pipelines: CastPipelines::new(device, b),
+            cull: crate::pipeline::cull_pipeline(
+                device,
+                "cull_shadow",
+                b.skin.is_some(),
+                b.morph.is_some(),
+            ),
             batches: Batches::new(device),
+            write_frames: true,
             frames: create_buffer(
                 device,
                 "shadow cameras",
@@ -101,7 +110,13 @@ impl Shadows {
             self.batches
                 .reserve(upload.device, &self.casters.layout, views);
         }
-        if dirty || changes.world {
+        self.write_frames = !changes.morph
+            || changes.lights
+            || changes.materials
+            || changes.refresh
+            || regroup
+            || resized;
+        if dirty || changes.world || changes.morph {
             for t in &mut self.sampling.targets {
                 t.dirty = true;
             }
@@ -141,6 +156,8 @@ impl Shadows {
         if commands.list.iter().any(|cmd| cmd.ext) {
             resources.push(b.ext.clone().unwrap());
         }
+        // Culling binds the weights even when no morphed mesh casts a shadow.
+        resources.extend(b.morph.as_ref().map(|m| m.state.clone()));
         let views = self.sampling.targets.len();
         let instances = self.casters.layout.instances;
         if self.resources == resources
@@ -223,19 +240,21 @@ impl Shadows {
             target.dirty = false;
             updated += 1;
             let v = v as u32;
-            let camera = target.camera;
-            let frame = Frame {
-                view: camera.view.to_cols_array_2d(),
-                projection: camera.projection.to_cols_array_2d(),
-                planes: camera.frustum.0.map(|p| p.to_array()),
-                nodes: scene.len() as u32,
-                // Element offsets for cull_shadow. Storage bindings start at zero.
-                light_count: v * draws,
-                encode_srgb: v * self.instances,
-                material_count: scene.materials().len() as u32,
-                ..bytemuck::Zeroable::zeroed()
-            };
-            upload.write(&self.frames, self.stride * u64::from(v), &[frame]);
+            if self.write_frames {
+                let camera = target.camera;
+                let frame = Frame {
+                    view: camera.view.to_cols_array_2d(),
+                    projection: camera.projection.to_cols_array_2d(),
+                    planes: camera.frustum.0.map(|p| p.to_array()),
+                    nodes: scene.len() as u32,
+                    // Element offsets for cull_shadow. Storage bindings start at zero.
+                    light_count: v * draws,
+                    encode_srgb: v * self.instances,
+                    material_count: scene.materials().len() as u32,
+                    ..bytemuck::Zeroable::zeroed()
+                };
+                upload.write(&self.frames, self.stride * u64::from(v), &[frame]);
+            }
             if bytes != 0 {
                 encoder.copy_buffer_to_buffer(
                     &self.batches.reset,

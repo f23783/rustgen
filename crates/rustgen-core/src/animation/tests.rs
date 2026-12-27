@@ -1,5 +1,6 @@
 use super::*;
 use crate::Transform;
+use glam::Vec3;
 
 fn track(channel: Channel, interpolation: Interpolation, times: &[f32], values: &[f32]) -> Track {
     Track {
@@ -203,4 +204,54 @@ fn malformed_tracks_are_rejected() {
     assert_eq!(bad(&[0.0], &[0.0; 4]), ClipError::Length(0));
     assert_eq!(bad(&[1.0, 0.0], &[0.0; 6]), ClipError::Times(0));
     assert_eq!(bad(&[f32::NAN], &[0.0; 3]), ClipError::Times(0));
+}
+
+/// Altı hedefli iz iki dörtlüye bölünür, aynı zamanlı konumla aramayı paylaşır.
+#[test]
+fn weight_tracks_fill_groups_of_four() {
+    let times = [0.0, 2.0];
+    let key = |k: f32| [1.0, 2.0, 3.0, 4.0, 5.0, 6.0].map(|v: f32| v * k);
+    let linear: Vec<f32> = [key(0.0), key(1.0)].concat();
+    let cubic: Vec<f32> = [key(9.0), key(0.0), key(0.5), key(0.5), key(1.0), key(9.0)].concat();
+    for (kind, values) in [
+        (Interpolation::Linear, linear),
+        (Interpolation::CubicSpline, cubic),
+    ] {
+        let mut tracks = vec![track(Channel::Weights(0), kind, &times, &values)];
+        if kind == Interpolation::Linear {
+            tracks.push(track(
+                Channel::Position,
+                kind,
+                &times,
+                &[0., 0., 0., 2., 4., 6.],
+            ));
+        }
+        let clip = Arc::new(Clip::new(&tracks).unwrap());
+        assert_eq!(clip.groups.len(), 1);
+        let want = [(0, Channel::Weights(0)), (0, Channel::Weights(1))];
+        assert_eq!(clip.channels()[..2], want);
+        let mut scene = Scene::new();
+        let id = scene.add_group(None, Transform::default());
+        scene.set_morph_weights(id, 0, &[8.0; 7]).unwrap();
+        let mut m = Mixer::new();
+        let bind = |&(t, c): &(u32, Channel)| {
+            let b = m.bind(t, c);
+            m.set_live(b, Some(current(&scene, id, c)));
+            b
+        };
+        let bindings = clip.channels().iter().map(bind).collect();
+        let a = m.add_action(clip, bindings);
+        m.evaluate(&[layer(a, 1.0, 0.5)]);
+        m.apply(&mut scene, 0, |_| Some(id));
+        // Yarısı klip, yarısı özgün değer; izin taşımadığı yedinci hedef sıfıra karışır.
+        let want = [4.25, 4.5, 4.75, 5.0, 5.25, 5.5, 4.0, 0.0];
+        assert_eq!(scene.morph_weights(id), want, "{kind:?}");
+    }
+    let short = track(
+        Channel::Weights(0),
+        Interpolation::Linear,
+        &times,
+        &[0.0; 5],
+    );
+    assert_eq!(Clip::new(&[short]).unwrap_err(), ClipError::Length(0));
 }
