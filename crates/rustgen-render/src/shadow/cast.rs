@@ -80,6 +80,7 @@ impl Casters {
         cache: &mut SceneCache,
         device: &gpu::Device,
         maps: &gpu::BindGroupLayout,
+        textures_changed: bool,
     ) -> (bool, bool) {
         let mut dirty = false;
         for ((&used, old), m) in self
@@ -95,6 +96,9 @@ impl Casters {
                 continue;
             }
             let new = Caster::from(m);
+            if textures_changed && let Some((_, Some(map))) = new.mask {
+                dirty |= cache.textures.changed(map);
+            }
             if *old != new {
                 if old.class(cache, device, maps) != new.class(cache, device, maps) {
                     return (true, true);

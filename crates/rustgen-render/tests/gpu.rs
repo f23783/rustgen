@@ -970,3 +970,107 @@ fn replaced_scene_at_the_same_address_is_uploaded_again() {
         assert!(reused == target.pixels(), "{mode:?}");
     }
 }
+
+#[test]
+fn replace_geometry_ext_and_mesh() {
+    let (target, mut renderer) = Target::new(33, 33, Rgba8Unorm);
+    for mode in [Clustering::Never, Clustering::Always] {
+        renderer.set_clustering(mode);
+        let mut s = Scene::new();
+        let plane = || Geometry::plane(3., 3., 1, 1);
+        let g = s.add_geometry(plane());
+        let red = s.add_material(Material::basic(Vec3::X));
+        let mut colors = Material::basic(Vec3::ONE);
+        colors.vertex_colors = true;
+        let white = s.add_material(colors);
+        let id = s.add_mesh(None, Transform::default(), g, red);
+        let mut pixel = |s: &mut Scene| center(&mut renderer, &target, s);
+        assert_eq!(pixel(&mut s), [255, 0, 0, 255]);
+        s.set_geometry(g, Geometry::new(vec![], vec![]));
+        assert_eq!(pixel(&mut s), [0, 0, 0, 255]);
+        s.set_geometry(g, plane());
+        assert_eq!(pixel(&mut s), [255, 0, 0, 255]);
+        s.set_mesh(id, g, white).unwrap();
+        assert_eq!(pixel(&mut s), [255; 4]);
+        for (color, expected) in [(Vec3::Y, [0, 255, 0, 255]), (Vec3::Z, [0, 0, 255, 255])] {
+            let mut geo = plane();
+            geo.ext = vec![
+                VertexExt {
+                    color: color.extend(1.).to_array(),
+                    ..Default::default()
+                };
+                4
+            ];
+            s.set_geometry(g, geo);
+            assert_eq!(pixel(&mut s), expected);
+        }
+        s.material_mut(white).alpha = Alpha::Blend;
+        assert_eq!(pixel(&mut s), [0, 0, 255, 255]);
+        s.set_geometry(g, Geometry::new(vec![], vec![]));
+        assert_eq!(pixel(&mut s), [0, 0, 0, 255]);
+        s.set_geometry(g, Geometry::plane(3., 3., 4, 4));
+        assert_eq!(pixel(&mut s), [255; 4]);
+    }
+}
+
+#[test]
+fn replace_texture_updates_only_one_layer_and_its_mips() {
+    let (target, mut renderer) = Target::new(33, 33, Rgba8Unorm);
+    let mut s = Scene::new();
+    let g = s.add_geometry(Geometry::plane(2., 2., 1, 1));
+    let solid = |color: [u8; 4]| Texture::new(64, 64, color.repeat(64 * 64), true);
+    s.add_texture(solid([255; 4]));
+    let t = s.add_texture(solid([255, 0, 0, 255]));
+    let mut m = Material::basic(Vec3::ONE);
+    m.color_map = Some(Map::new(t));
+    let id = s.add_material(m);
+    s.add_mesh(None, Transform::default(), g, id);
+    assert_eq!(center(&mut renderer, &target, &mut s), [255, 0, 0, 255]);
+    let mut green = solid([0, 255, 0, 255]);
+    s.set_texture(t, green.clone());
+    let stats = render(&mut renderer, &target, &mut s, &camera());
+    assert_eq!(stats.uploaded_bytes, 64 * 64 * 4);
+    assert!(!stats.bundle_recorded);
+    assert_eq!(target.pixels().get_pixel(16, 16).0, [0, 255, 0, 255]);
+    s.set_texture(t, green.clone());
+    assert_eq!(
+        render(&mut renderer, &target, &mut s, &camera()).uploaded_bytes,
+        0
+    );
+    green.sampler.wrap_u = Wrap::Clamp;
+    s.set_texture(t, green);
+    assert!(render(&mut renderer, &target, &mut s, &camera()).bundle_recorded);
+    s.set_texture(t, swatch([0, 0, 255, 255]));
+    assert_eq!(center(&mut renderer, &target, &mut s), [0, 0, 255, 255]);
+}
+
+#[test]
+fn replace_texture_reuses_layers_over_64_moves() {
+    let (target, mut renderer) = Target::new(33, 33, Rgba8Unorm);
+    let mut s = Scene::new();
+    let g = s.add_geometry(Geometry::plane(2., 2., 1, 1));
+    s.add_texture(swatch([255; 4]));
+    s.add_texture(nearest(2, 1, vec![255; 8], false));
+    let t = s.add_texture(swatch([255, 0, 0, 255]));
+    let mut m = Material::basic(Vec3::ONE);
+    m.color_map = Some(Map::new(t));
+    let id = s.add_material(m);
+    s.add_mesh(None, Transform::default(), g, id);
+    render(&mut renderer, &target, &mut s, &camera());
+    let mut bytes = [0; 2];
+    for i in 0..64 {
+        let width = 2 - i % 2;
+        let color = if width == 1 {
+            [0, 255, 0, 255]
+        } else {
+            [0, 0, 255, 255]
+        };
+        s.set_texture(t, nearest(width as u32, 1, color.repeat(width), false));
+        let stats = render(&mut renderer, &target, &mut s, &camera());
+        assert_eq!(target.pixels().get_pixel(16, 16).0, color);
+        if i >= 3 {
+            assert_eq!(stats.uploaded_bytes, bytes[i % 2]);
+        }
+        bytes[i % 2] = stats.uploaded_bytes;
+    }
+}

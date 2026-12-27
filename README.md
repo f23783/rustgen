@@ -1,7 +1,15 @@
 # rustgen
 
-three.js'in sahne modeli (Scene, Mesh, Material, Camera), Rust'ta ve GPU'nun yönettiği bir çiziciyle. Tarayıcıda WebGPU (wasm, gzip 576 KB, glTF okuyucusu dahil), masaüstünde Vulkan/Metal/DX12.
+three.js'in sahne modeli (Scene, Mesh, Material, Camera), Rust'ta ve GPU'nun yönettiği bir çiziciyle. Tarayıcıda WebGPU (wasm, gzip 580 KB, glTF okuyucusu dahil), masaüstünde Vulkan/Metal/DX12.
 Kullanıcı ayrı mesh'ler ekler; birleştirme, görünürlük testi ve yükleme motorun işidir.
+**JavaScript'ten** three.js adlarıyla kullanılır, çoğu sahnede yalnız `import` satırı değişir: [js/README.md](js/README.md).
+
+```js
+import * as THREE from 'rustgen';
+const renderer = new THREE.WebGPURenderer(); await renderer.init();
+const mesh = new THREE.Mesh(new THREE.TorusKnotGeometry(), new THREE.MeshStandardMaterial({ color: 'teal' })); scene.add(mesh);
+renderer.setAnimationLoop(t => { mesh.rotation.y = t / 1000; renderer.render(scene, camera); });
+```
 
 ## Ölçüm (v0.4, 2026-12-26)
 RTX 4060 Laptop, Ryzen 7 7435HS, Chromium 159, three.js r188, 1280×720, PBR malzemeler. Kare süresi ms, düşük iyi. Her hücre: **motor / sunum**.
@@ -43,6 +51,21 @@ Eğri ayrı bir ekran geçişi istemez: opak karede doğrudan parça gölgelendi
 | 50 bin dönüyor | 2,7–2,8 / 9,2–10,5 | **2,6–2,8 / 9,4–9,7** | 20–22 / 55–56 | 162 / 174 |
 | 2000 farklı geometri dönüyor, ortam haritalı | 0,46–0,49 / 1,8–2,0 | **0,48–0,50** / 1,7–2,1 | 0,54–0,78 / **1,2–1,8** | – |
 
+### JavaScript API'si (v0.7)
+three.js'in ölçüm sayfası olduğu gibi, yalnız modül farklı: animasyon döngüsü de sahne kurulumu da aynı JavaScript kodu. 50 bin ayrı nesne:
+
+| Sahne | rustgen, JS'ten | rustgen, Rust'tan | three.js en iyi elle ayar | three.js WebGL mesh | three.js WebGPU mesh |
+|---|---|---|---|---|---|
+| dönüyor | **5,3–5,5 / 11** | 2,8 / 10 | 22 / 59 | 58–60 / 69–71 | 175–182 / 197–202 |
+| dönüyor, güneş gölgesi | **6,2–6,3 / 13–14** | – | 24 / 67 | – | – |
+| yalnız kamera | **0,63 / 1,8–1,9** | 0,68 / 2,2 | – | – | – |
+| her karede 200 nesne siliniyor, 200 ekleniyor | **3,2 / 12–13** | – | – | 60–65 / 67–68 | – |
+| 2000 farklı geometri dönüyor | **0,41** / 1,9–2,2 | 0,41 / 2,0 | 0,62–0,66 / **1,3–1,4** | 5,3–5,6 / 8,2–8,4 | – |
+
+JS'ten sürmenin bedeli yalnız kıpırdayan nesne başınadır, ~50 ns: yazma, aktarma, Euler → dördey.
+
+![10.000 ayrı mesh, JavaScript'ten sürülüyor](docs/gorsel/js.png)
+
 ### Gerçek model: DamagedHelmet
 Khronos'un deneme modeli (tek nesne, 15 bin üçgen, 5 JPEG doku), güneş gölgesi ve HDR haritayla. Beş açıda görüntü three.js WebGPU ile eş (ortalama fark ≤ 0,013/255), uyarı yok.
 
@@ -57,7 +80,7 @@ Model depoda değil (CC BY 4.0 ve CC BY-NC 4.0): [glTF-Sample-Assets](https://gi
 **Küçük ve gölgesiz sahnede ekrana ulaşan kare elle ayarlı WebGL'de daha hızlı.** Tarayıcıda WebGPU tuvalini sunmak tek başına ~2 ms; WebGL'de ~1 ms. rustgen'in kendi payı bunun içinde 0,4 ms.
 
 Okurken:
-- Dönen sahnelerde rustgen'in animasyon döngüsü de Rust'ta, three.js'inki JavaScript'te. Farkın bir kısmı buradan gelir; JS'ten sürülen rustgen ölçülmedi.
+- v0.4–v0.6 tablolarında rustgen'in animasyon döngüsü de Rust'ta, three.js'inki JavaScript'te. Aynı JavaScript koduyla ölçülmüş hali v0.7 tablosundadır.
 - 50 bin dönen nesnede sunum, iki tarafta da motordan ~3 kat uzun. Nedenini bulmadım; bu makineye ya da Xvfb'ye özgü olabilir.
 - Tek makine, tek tarayıcı, 1–2 koşu; ölçerken başka uygulamalar açıktı.
 - v0.1–v0.3'te verilen süreler farklı bir kuralla ölçülmüştü, bu tabloyla karşılaştırılamaz. `bench/results/v03-*` içindeki three.js WebGPU gölge süreleri eksik çizim içerebilir (`bench/deney/RAPOR.md`).
@@ -66,6 +89,7 @@ Okurken:
 
 ![rustgen ile çizilmiş metal küreler](docs/gorsel/metal.png)
 
+Eşlik: `bench/eslik.sh` on beş sahneyi JavaScript API'si ve three.js WebGPU ile çizip karşılaştırır.
 Tekrar: `bench/web/build.sh && cd bench/web && node run.mjs rustgen:dynamic:50000 webgl-nosort-batched:dynamic:50000`
 
 ## Kurulum
@@ -78,8 +102,8 @@ rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.131 --locked
 cargo test -p rustgen-core -p rustgen-gltf
 cargo test -p rustgen-render                  # Vulkan/Metal/DX12 aygıtı ister
-bench/web/build.sh                            # wasm; çevrimdışı: RUSTGEN_OFFLINE=1
-(cd bench/web && npm ci)
+bench/web/build.sh                            # wasm: js/pkg ve bench/web/pkg; çevrimdışı: RUSTGEN_OFFLINE=1
+(cd bench/web && npm ci) && (cd js && npm test)
 python3 -I bench/models/uret.py 500 2000      # deneme modelleri
 (cd bench/web && node run.mjs rustgen:dynamic:50000 webgl-nosort-batched:dynamic:50000)
 ```
@@ -115,6 +139,6 @@ Parlak alanlar beyaza kırpılmak yerine yumuşakça sıkışır. Başta kapalı
 Deneme modelleri: `python3 -I bench/models/uret.py 500 2000`; karşılaştırma: `node run.mjs rustgen:static:@ozellik webgpu:static:@ozellik --shot=/tmp/x` ve `bench/fark.py`.
 
 ## Yok (henüz)
-Özel ton eğrisi, malzeme başına ortam haritası, küp/EXR/KTX2 harita, VSM ve basit gölge süzgeci, basamaklı gölge, animasyon, iskelet, morph, Draco/meshopt/KTX2, spot ışık, WebGL2 yedeği, JavaScript API'si. Dokular CPU belleğinde de kalır.
+Özel ton eğrisi, malzeme başına ortam haritası, küp/EXR/KTX2 harita, VSM ve basit gölge süzgeci, basamaklı gölge, animasyon, iskelet, morph, Draco/meshopt/KTX2, spot ışık, WebGL2 yedeği. JavaScript tarafının eksikleri: [js/README.md](js/README.md). Dokular CPU belleğinde de kalır.
 
 Tasarım: `docs/TASARIM.md`. Lean ispatları: `.lean-algo/`. Gölgelendirme three.js'ten uyarlandı (MIT, `crates/rustgen-render/src/shaders/three-LICENSE`).

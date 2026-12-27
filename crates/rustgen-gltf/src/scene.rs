@@ -42,7 +42,9 @@ fn local(node: &gltf::Node<'_>) -> Result<Transform, Error> {
 #[derive(Default)]
 struct Objects {
     lights: Vec<Light>,
+    light_nodes: Vec<usize>,
     cameras: Vec<PerspectiveCamera>,
+    camera_nodes: Vec<usize>,
     warnings: Vec<String>,
 }
 
@@ -72,12 +74,16 @@ impl Objects {
                         .try_normalize()
                         .unwrap_or(Vec3::Y);
                     self.cameras.push(camera);
+                    self.camera_nodes.push(node.index());
                 }
             }
         }
         if let Some(light) = node.light() {
             let color = Vec3::from(light.color());
             let intensity = light.intensity();
+            if !matches!(light.kind(), Kind::Spot { .. }) {
+                self.light_nodes.push(node.index());
+            }
             match light.kind() {
                 Kind::Point => self.lights.push(Light::Point {
                     color,
@@ -133,6 +139,7 @@ pub(super) fn instantiate(
     let mut meshes = HashMap::new();
     let mut geometries = Vec::new();
     let mut materials = Vec::new();
+    let mut material_names = Vec::new();
     let mut geometry_ids = HashMap::new();
     let mut material_ids = HashMap::new();
     let mut budget = 256usize << 20;
@@ -206,6 +213,7 @@ pub(super) fn instantiate(
                 .or_insert_with(|| {
                     let id = MaterialId((scene.materials().len() + materials.len()) as u32);
                     materials.push(textures.material(p.material(), attr, &doc.transforms));
+                    material_names.push(p.material().name().map(str::to_owned));
                     id
                 });
             built.parts.push((geometry, material));
@@ -262,7 +270,11 @@ pub(super) fn instantiate(
     Ok(Loaded {
         root,
         nodes,
+        node_names: model.nodes().map(|n| n.name().map(str::to_owned)).collect(),
+        material_names,
+        light_nodes: objects.light_nodes,
         cameras: objects.cameras,
+        camera_nodes: objects.camera_nodes,
         warnings: objects.warnings,
     })
 }

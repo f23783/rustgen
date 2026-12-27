@@ -1,0 +1,39 @@
+<!doctype html><meta charset=utf-8><style>body{margin:0;background:#000}canvas{display:block}</style>
+<script>
+// API eşliği: aynı kod, 'three' adı ya three.js'e ya rustgen'e çözülür. mode: evre; her evre öncekilerin üstüne canlı değişiklik yapar.
+const q = new URLSearchParams(location.search), engine = q.get('engine'), js = engine === 'rustgen-js';
+document.write(`<script type=importmap>${JSON.stringify({ imports: { three: js ? '/js/index.js' : '/node_modules/three/build/three.webgpu.js', 'three/addons/': '/node_modules/three/examples/jsm/' } })}<\/script>`);
+</script>
+<script type=module>
+try {
+  const S = await import('./scene.js'), caught = S.catchDevice(), T = await import('three'), { OrbitControls } = await import('three/addons/controls/OrbitControls.js'), { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js');
+  const phase = +q.get('mode'), r = new T.WebGPURenderer({ antialias: false }); await r.init(); r.setSize(S.W, S.H); document.body.append(r.domElement); r.shadowMap.enabled = true; r.toneMapping = T.ACESFilmicToneMapping;
+  const scene = new T.Scene(); scene.background = new T.Color('#203040'); const cam = new T.PerspectiveCamera(45, S.W / S.H, .1, 200); cam.position.set(6, 7, 12); cam.zoom = 1.1; cam.updateProjectionMatrix(); scene.add(cam);
+  const lamp = new T.PointLight(0xffd0a0, 30, 20); lamp.position.set(-1, 1, 0); cam.add(lamp); scene.add(new T.AmbientLight(0x8899ff, .6));
+  const sun = new T.DirectionalLight(0xffffff, 3), rig = new T.Group(); rig.rotation.y = .4; rig.position.set(1, 0, 0); rig.add(sun, sun.target); sun.position.set(6, 9, 3); sun.target.position.set(0, 0, -1); scene.add(rig); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.bias = -.002; Object.assign(sun.shadow.camera, { left: -4, right: 9, top: 8, bottom: -6, near: 1, far: 30 }); sun.shadow.camera.updateProjectionMatrix();
+  // dokular: canvas (çevrilmiş), veri dokusu, ayrı pürüz ve metal haritası, kaydırılmış uv
+  const paint = (w, f) => { const c = document.createElement('canvas'); c.width = c.height = w; const g = c.getContext('2d'); f(g, w); return c; };
+  const board = paint(128, (g, w) => { g.fillStyle = '#ddd'; g.fillRect(0, 0, w, w); g.fillStyle = '#b33'; g.fillRect(0, 0, w / 2, w / 2); g.fillStyle = '#36b'; g.fillRect(w / 2, w / 2, w / 2, w / 4); }), map = new T.CanvasTexture(board); map.colorSpace = T.SRGBColorSpace; map.wrapS = map.wrapT = T.RepeatWrapping; map.repeat.set(3, 2); map.offset.set(.1, .2); map.rotation = .3; map.center.set(.5, .5);
+  const ramp = v => { const d = new Uint8Array(16 * 16 * 4); for (let i = 0; i < 256; i++) d.set(v(i % 16, i >> 4), i * 4); const t = new T.DataTexture(d, 16, 16); t.needsUpdate = true; return t; };
+  const rough = ramp((x, y) => [0, 20 + x * 14, 0, 255]), metal = ramp((x, y) => [0, 0, y * 17, 255]);
+  const floor = new T.Mesh(new T.PlaneGeometry(14, 14).rotateX(-Math.PI / 2), new T.MeshStandardMaterial({ map, roughness: .9 })); floor.position.y = -1.2; floor.receiveShadow = true; scene.add(floor);
+  const mats = [new T.MeshStandardMaterial({ color: 0xe08030, roughnessMap: rough, metalnessMap: metal, metalness: 1 }), new T.MeshStandardMaterial({ color: 'teal', flatShading: true, roughness: .4 }), new T.MeshBasicMaterial({ color: 0xffee88 }), new T.MeshStandardMaterial({ color: 0x66aaff, transparent: true, opacity: .45, roughness: .2, depthWrite: false }), new T.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, side: T.DoubleSide, emissive: 0x220011, emissiveIntensity: 2 })];
+  const curve = new T.CatmullRomCurve3([new T.Vector3(-1, 0, 0), new T.Vector3(0, 1, .5), new T.Vector3(1, 0, 0), new T.Vector3(.5, -1, -.5)], true), shapes = [new T.IcosahedronGeometry(.9, 1), new T.TorusKnotGeometry(.6, .22, 80, 12), new T.CapsuleGeometry(.4, .8), new T.TubeGeometry(curve, 60, .18, 10, true), mergeGeometries([new T.BoxGeometry(1, 1, 1), new T.ConeGeometry(.5, 1, 20).translate(0, 1, 0)])];
+  const colored = new T.TorusGeometry(.7, .25, 16, 40), cc = new Float32Array(colored.attributes.position.count * 3); for (let i = 0; i < cc.length; i++) cc[i] = .5 + .5 * Math.sin(i * .13); colored.setAttribute('color', new T.BufferAttribute(cc, 3)); shapes.push(colored);
+  const root = new T.Group(), meshes = []; scene.add(root); root.rotation.set(.1, .5, 0, 'YXZ'); for (let i = 0; i < 18; i++) { const g = shapes[i % 6], m = new T.Mesh(g, i % 6 === 5 ? mats[4] : mats[i % 4]); m.castShadow = i % 4 !== 3; m.receiveShadow = true; m.position.set((i % 6) * 1.9 - 4.7, 0, Math.floor(i / 6) * 2.4 - 2.4); m.rotation.set(i, i * .7, i * .3); m.scale.setScalar(.7 + (i % 3) * .2); (i % 5 === 4 ? meshes[i - 1] : root).add(m); meshes.push(m); }
+  const controls = new OrbitControls(cam, r.domElement); controls.target.set(0, 0, 0); controls.update(); const draw = () => { if (r.updateFrame) r.updateFrame(); r.render(scene, cam); }; if (!js) r.frameAutoUpdate = false; draw(); draw();
+  if (phase >= 1) {   // canlı düzenleme: silme, taşıma, içerik ve malzeme değişimi
+    root.remove(meshes[0], meshes[7]); meshes[2].attach(meshes[8]); scene.attach(meshes[10]); meshes[13].visible = false; meshes[1].geometry = new T.OctahedronGeometry(1); meshes[5].material = mats[1]; mats[1].color.offsetHSL(.4, 0, .1); mats[0].metalness = .5;
+    map.offset.x += .25; board.getContext('2d').fillRect(10, 70, 40, 40); map.needsUpdate = true; const p = shapes[3].attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) * 1.6); p.needsUpdate = true; draw();
+    const late = new T.Mesh(new T.DodecahedronGeometry(.8), new T.MeshStandardMaterial({ color: 'hotpink', map: rough })); late.castShadow = true; late.position.set(0, 2.2, 0); meshes[2].add(late); sun.intensity = 2; sun.position.x = 3; cam.fov = 50; cam.updateProjectionMatrix(); draw();
+  }
+  if (phase >= 2) {   // OrbitControls: gerçek fare olayları; sahne kökü de döner, malzeme saydam ↔ opak geçer
+    const c = r.domElement, at = (type, x, y, buttons) => c.dispatchEvent(new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', clientX: x, clientY: y, button: 0, buttons, bubbles: true })); c.setPointerCapture = c.releasePointerCapture = () => {};
+    at('pointerdown', 400, 300, 1); at('pointermove', 520, 260, 1); at('pointerup', 520, 260, 0); c.dispatchEvent(new WheelEvent('wheel', { deltaY: 240, clientX: 600, clientY: 300 })); controls.update(); window.CAM = cam.position.toArray();
+    scene.rotation.y = .3; scene.position.y = -.3; mats[3].transparent = false; mats[3].depthWrite = true; mats[1].transparent = true; mats[1].opacity = .5; mats[1].depthWrite = false; mats[0].roughnessMap = null; for (const m of mats) m.needsUpdate = true; r.toneMappingExposure = 1.4; draw(); r.setSize(S.W, S.H - 20); cam.aspect = S.W / (S.H - 20); cam.updateProjectionMatrix(); draw();
+  }
+  if (phase >= 3) { scene.clear(); scene.add(new T.AmbientLight(0xffffff, 2)); scene.position.y = 0; const g = shapes[1], many = Array.from({ length: 400 }, (_, i) => { const m = new T.Mesh(i % 2 ? g : shapes[0], mats[i % 3]); m.position.set(i % 20 - 10, Math.floor(i / 20) - 10, -6); m.scale.setScalar(.5); return m; }); scene.add(...many); draw(); for (let i = 0; i < 400; i += 3) scene.remove(many[i]); scene.background = new T.Color(0); r.toneMapping = T.NoToneMapping; draw(); }
+  if (!js) await r.backend.device.queue.onSubmittedWorkDone(); else await caught.dev.queue.onSubmittedWorkDone(); await new Promise(requestAnimationFrame); draw(); await new Promise(requestAnimationFrame);
+  if (window.GPUERR) throw Error('GPU doğrulama hatası: ' + window.GPUERR); window.RESULT = { engine, phase, cam: window.CAM };
+} catch (e) { window.RESULT = { engine, error: String(e.stack || e) }; }
+</script>

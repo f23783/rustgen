@@ -1,0 +1,19 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>rustgen</title><style>body{margin:0;overflow:hidden;background:#101418}canvas{display:block}</style>
+<!-- Çalıştır: js/build.sh && (cd js && python3 -m http.server 8000) → http://localhost:8000/ornek/ . 10.000 ayrı mesh; tıklanan renk değiştirir. -->
+<script type=importmap>{"imports":{"three":"../index.js"}}</script>
+<script type=module>
+import * as THREE from 'three';
+const renderer = new THREE.WebGPURenderer(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, .1, 300); await renderer.init(); document.body.append(renderer.domElement);
+renderer.shadowMap.enabled = true; renderer.toneMapping = THREE.ACESFilmicToneMapping; scene.background = new THREE.Color(0x101418); scene.add(new THREE.AmbientLight(0x8090ff, .8));
+const sun = new THREE.DirectionalLight(0xfff0dd, 3); sun.position.set(30, 50, 20); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.normalBias = .05; Object.assign(sun.shadow.camera, { left: -50, right: 50, top: 50, bottom: -50, far: 150 }); scene.add(sun);
+const shapes = [new THREE.BoxGeometry(.7, .7, .7), new THREE.IcosahedronGeometry(.45, 1), new THREE.TorusKnotGeometry(.3, .1, 48, 8), new THREE.ConeGeometry(.4, .9, 16)], colors = ['#e6553d', '#f2b134', '#4fb286', '#3d7ea6', '#d9d9d9'].map(color => new THREE.MeshStandardMaterial({ color, roughness: .45 })), lit = new THREE.MeshStandardMaterial({ color: '#fff', emissive: '#ff4488', emissiveIntensity: 3 });
+const field = new THREE.Group(), meshes = []; scene.add(field);
+for (let i = 0; i < 10000; i++) { const m = new THREE.Mesh(shapes[i % 4], colors[(i * 7) % 5]); m.position.set(i % 100 - 49.5, 0, Math.floor(i / 100) - 49.5); m.castShadow = m.receiveShadow = true; field.add(m); meshes.push(m); }
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(130, 130).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#334', roughness: .9 })); floor.position.y = -2.6; floor.receiveShadow = true; scene.add(floor);
+const fit = () => { renderer.setPixelRatio(devicePixelRatio); renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; }; addEventListener('resize', fit); fit();
+const ray = new THREE.Raycaster(); renderer.domElement.addEventListener('click', e => { ray.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2), camera); const hit = ray.intersectObject(field)[0]; if (hit) hit.object.material = lit; });
+renderer.setAnimationLoop(ms => {
+  const t = ms / 1000; for (const m of meshes) { const { x, z } = m.position; m.position.y = Math.sin(x * .18 + t) * Math.cos(z * .15 + t * .7) * 1.6; m.rotation.set(t + x, t * .6 + z, 0); }
+  camera.position.set(Math.sin(t * .1) * 48, 26, Math.cos(t * .1) * 48); camera.lookAt(0, -4, 0); renderer.render(scene, camera);
+});
+</script>

@@ -8,3 +8,4 @@ bench/web/pkg/
 bench/models/*.glb
 bench/models/*.hdr
 bench/web/pkg-eski/
+js/pkg/

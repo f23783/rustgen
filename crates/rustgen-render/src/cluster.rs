@@ -5,7 +5,7 @@
 use crate::layout::Layout;
 use bytemuck::{Pod, Zeroable};
 use rustgen_core::{Geometry, MeshRef, NONE, Vertex, VertexExt};
-use std::ops::Range;
+use std::{borrow::Borrow, ops::Range};
 
 /// Workgroup size: one invocation writes one triangle.
 pub const TRIANGLES: usize = 128;
@@ -50,7 +50,7 @@ pub struct Added {
     pub triangles: Range<usize>,
 }
 
-/// Append-only cluster geometry, indexed by geometry id.
+/// Cluster geometry indexed by id. Replacements invalidate the cache.
 #[derive(Default)]
 pub struct Clusters {
     /// Copied per cluster, contiguous and in first-use order.
@@ -70,7 +70,7 @@ impl Clusters {
     /// first time also fills it for geometries added before.
     pub fn ensure(
         &mut self,
-        geometries: &[Geometry],
+        geometries: &[impl Borrow<Geometry>],
         ids: impl IntoIterator<Item = u32>,
         ext: bool,
     ) -> Added {
@@ -82,13 +82,13 @@ impl Clusters {
         let mut copies = Vec::new();
         for id in ids {
             if self.ranges[id as usize].is_none() {
-                self.add(id, &geometries[id as usize], &mut copies);
+                self.add(id, geometries[id as usize].borrow(), &mut copies);
             }
         }
         if ext || old_ext != 0 {
             self.ext
                 .extend(self.sources[old_ext..].iter().map(|&(g, v)| {
-                    let ext = &geometries[g as usize].ext;
+                    let ext = &geometries[g as usize].borrow().ext;
                     ext.get(v as usize).copied().unwrap_or_default()
                 }));
         }
@@ -539,7 +539,7 @@ mod tests {
     fn items_accept_empty_input() {
         let shapes = shapes();
         let mut c = Clusters::default();
-        assert_eq!(c.ensure(&[], [], true).vertices, 0..0);
+        assert_eq!(c.ensure(&[] as &[Geometry], [], true).vertices, 0..0);
         let empty = items(&Layout::default(), &[], &[], &c).unwrap();
         assert!(empty.items.is_empty() && empty.classes.is_empty());
         let (meshes, layout) = scene(50, shapes.len() as u32, &[0]);

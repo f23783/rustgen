@@ -73,7 +73,7 @@ export function ENV(q) {
   return { light: [.8, ...rot], back: kind.startsWith('isik') ? [] : [1, ...rot, kind.startsWith('bulanik') ? .4 : 0] };
 }
 export async function threeEnv(T, scene, cfg) {
-  if (!cfg) return; const { HDRLoader } = await import('three/addons/loaders/HDRLoader.js'), t = await new HDRLoader().loadAsync('/cevre.hdr'); t.mapping = T.EquirectangularReflectionMapping;
+  if (!cfg) return; const { HDRLoader } = T.HDRLoader ? T : await import('three/addons/loaders/HDRLoader.js'), t = await new HDRLoader().loadAsync('/cevre.hdr'); t.mapping = T.EquirectangularReflectionMapping;
   const [i, ...r] = cfg.light; scene.environment = t; scene.environmentIntensity = i; scene.environmentRotation.set(...r);
   if (cfg.back.length) { const [b, x, y, z, blur] = cfg.back; scene.background = t; scene.backgroundIntensity = b; scene.backgroundRotation.set(x, y, z); scene.backgroundBlurriness = blur; }
 }
@@ -84,3 +84,7 @@ export function TONE(q) {
   return [mode, exposure];
 }
 export const threeTone = (r, cfg) => { if (cfg) [r.toneMapping, r.toneMappingExposure] = cfg; };
+// 'rustgen-js': three.js sayfası olduğu gibi, yalnız modül farklı.
+export const threeModule = engine => import(engine === 'rustgen-js' ? '/js/index.js' : engine.startsWith('webgpu') ? 'three/webgpu' : 'three');
+/** Çizicinin GPU aygıtını yakalar; doğrulama hatası olursa window.GPUERR dolar. */
+export function catchDevice() { const out = {}; if ('gpu' in navigator) { const rd = GPUAdapter.prototype.requestDevice; GPUAdapter.prototype.requestDevice = async function (...a) { out.dev = await rd.apply(this, a); out.dev.addEventListener('uncapturederror', e => { window.GPUERR ??= e.error.message; }); return out.dev; }; } return out; }

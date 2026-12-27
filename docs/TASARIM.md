@@ -36,6 +36,15 @@ Tarayıcıda darboğaz çizim komutu sayısıdır: komut başına ~0,17 µs, 200
 - Arka plan rengi temizleme değeridir, gölgelendiriciden geçmez; aynı eğriyi CPU'da `ToneMapping::apply` uygular. İki kopyanın eşliği `tests/tone.rs`'te, three.js'le eşliği `tone.rs`'teki piksel tablosunda sınanır.
 - Işık f16'nın en büyük değerine kenetlenir; sonsuz, eğrilerde NaN (siyah nokta) üretirdi.
 
+## JavaScript API'si (v0.7)
+- Sahne ağacı saf JS'tir (`js/src/node.js`), wasm'daki sahne onun kopyasıdır. Tek geçit `js/src/bridge.js`: yazmalar kirli listelerine girer, `render` onları ortak ara bellekle topluca aktarır. Nesne başına wasm çağrısı yok; değişmeyen nesne gezilmez.
+- Dönüşümler nesne alanlarında değil, 256 düğümlük `Float64Array` parçalarında durur. V8'de her ondalık alan ayrı bir kutudur; parçalar hem kurulumu hem yazmayı ~1,7 kat hızlandırdı. Parça, içindeki son düğüm toplanınca kendiliğinden toplanır, elle bırakma gerekmez.
+- `rotation` ve `quaternion`'dan son yazılan esastır, öteki okunana kadar hesaplanmaz. Euler → dördey dönüşümü Rust'ta, dörtlü SIMD ile.
+- Ağaç değişikliği son duruma göre uzlaştırılır: ekle → ebeveyn değiştir → sil. Aynı karede silinip geri eklenen nesne hiçbir şey aktarmaz. Çekirdekte üçü de tek geçiştir (`LeanAlgo/Batch.lean`, `.lean-algo/results/toplu.md`).
+- Kaynaklar (geometri, malzeme, doku) sahne başına sayaçlıdır; `dispose` son kullanan gidince numarayı geri verir. Kaynak sahneyi zayıf tutar; ortak bir malzeme bırakılmış sahneyi bellekte yaşatmaz.
+- Bozuk kaynak (yanlış uzunlukta dizi, biçimsiz doku) aktarımı yarıda kesmez: yeri boş kalır, hata kare sonunda atılır.
+- Çizimle ilgisi olmayan three.js sınıfları değiştirilmeden kopyalanır (`js/vendor.mjs`): davranış tanım gereği aynıdır ve three.js eklentileri çalışır.
+
 ## Sınırlar
 README'deki listeye bak. Örnekli yolda aynı geometrinin örnek sırası atomiktir: aynı geometrinin tam çakışan opak örnekleri titreyebilir. Kümeli yolda sıra sabittir.
 

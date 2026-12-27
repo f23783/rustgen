@@ -5,3 +5,4 @@ import LeanAlgo.Shadow
 import LeanAlgo.Cluster
 import LeanAlgo.ClusterBuild
 import LeanAlgo.Rgbe
+import LeanAlgo.Batch

@@ -233,17 +233,17 @@ fn stable_depth_order_visibility_and_generation() {
         [c, f, d, e, a, b].map(|id| s.slot(id).unwrap()),
         [0, 1, 2, 3, 4, 5]
     );
+    assert_eq!(s.update().recomputed, 2);
     assert_eq!(
         s.mesh_refs().iter().map(|m| m.visible).collect::<Vec<_>>(),
         [0, 1, 0, 0, 0, 0]
     );
-    assert_eq!(s.update().recomputed, 2);
     assert_eq!(s.worlds()[5].rows[0][3], 4.);
     assert_eq!(s.set_parent(c, Some(b)), Err(SceneError::Cycle));
     s.set_parent(a, Some(f)).unwrap();
-    assert_eq!(s.mesh_refs()[5].visible, 1);
     assert_eq!(s.remove(c), Ok(3));
     assert_eq!(s.update().recomputed, 2);
+    assert_eq!(s.mesh_refs()[2].visible, 1);
     assert_eq!(s.worlds()[2].rows[0][3], 3.);
     for _ in 0..3 {
         s.add_group(None, t);
@@ -268,9 +268,190 @@ fn deep_chain_propagates_and_compacts() {
     assert_eq!(scene.update().recomputed, 100_000);
     assert_eq!(scene.worlds()[99_999].rows[1][3], 100_002.);
     assert_eq!(scene.set_parent(root, Some(leaf)), Err(SceneError::Cycle));
+    scene
+        .set_parents(&[(root, Some(leaf)), (leaf, None)])
+        .unwrap();
+    assert_eq!(scene.update().recomputed, 100_000);
+    assert_eq!(scene.worlds()[99_999].rows[1][3], 100_002.);
     scene.transform_mut(leaf).scale = Vec3::ZERO;
-    assert_eq!(scene.remove(root), Ok(100_000));
+    assert_eq!(scene.remove_many(&[root, leaf], |_| {}), Ok(100_000));
     assert!(scene.is_empty());
     assert_eq!(scene.update().recomputed, 0);
     assert!(scene.dirty_ranges().is_empty());
+}
+
+#[test]
+fn visibility_without_transform_updates() {
+    let mut s = Scene::new();
+    let a = s.add_group(None, Transform::default());
+    let b = s.add_group(Some(a), Transform::default());
+    s.update();
+    let world = s.world_version();
+    s.set_visible(a, false).unwrap();
+    assert_eq!(s.mesh_refs()[1].visible, 1);
+    assert_eq!(s.update().recomputed, 0);
+    assert_eq!(s.mesh_refs()[1].visible, 0);
+    s.set_visible(a, true).unwrap();
+    s.set_visible(b, false).unwrap();
+    assert_eq!(s.update().recomputed, 0);
+    assert_eq!(s.mesh_refs()[0].visible, 1);
+    assert_eq!(s.mesh_refs()[1].visible, 0);
+    assert_eq!(s.world_version(), world);
+}
+
+#[test]
+fn random_batches_match_forest() {
+    let mut rng = Random(0xaba5_117a);
+    for _ in 0..400 {
+        let mut scene = Scene::new();
+        let mut nodes: Vec<Node> = vec![];
+        let n = 10 + rng.pick(100);
+        for i in 0..n {
+            let parent = (i > 0 && rng.pick(5) != 0).then(|| rng.pick(i));
+            let local = rng.transform();
+            let id = scene.add_mesh(
+                parent.map(|p| nodes[p].id),
+                local,
+                GeometryId(i as u32),
+                MaterialId(0),
+            );
+            scene.set_shadow(id, i & 1 != 0, i & 2 != 0).unwrap();
+            nodes.push(Node {
+                id,
+                parent,
+                local,
+                visible: true,
+                dirty: false,
+                geometry: i as u32,
+            });
+        }
+        scene.update();
+        let mut parents: Vec<_> = nodes.iter().map(|node| node.parent).collect();
+        let mut moves = vec![];
+        for _ in 0..=rng.pick(n) {
+            let i = rng.pick(n);
+            let p = (rng.pick(4) != 0).then(|| rng.pick(n));
+            parents[i] = p;
+            moves.push((nodes[i].id, p.map(|j| nodes[j].id)));
+            nodes[i].visible = rng.pick(3) != 0;
+            scene.set_visible(nodes[i].id, nodes[i].visible).unwrap();
+        }
+        let cycle = (0..n).any(|i| {
+            let mut p = Some(i);
+            for _ in 0..n {
+                p = p.and_then(|j| parents[j]);
+            }
+            p.is_some()
+        });
+        let v = scene.structure_version();
+        let result = scene.set_parents(&moves);
+        if cycle {
+            assert_eq!(result, Err(SceneError::Cycle));
+            assert_eq!(scene.structure_version(), v);
+        } else {
+            result.unwrap();
+            for (node, p) in nodes.iter_mut().zip(parents) {
+                node.dirty = node.parent != p;
+                node.parent = p;
+            }
+        }
+        let roots: Vec<_> = (0..=rng.pick(8)).map(|_| rng.pick(n)).collect();
+        let ids: Vec<_> = roots.iter().map(|&i| nodes[i].id).collect();
+        let mut live = vec![];
+        let mut expected = vec![];
+        for i in 0..n {
+            if roots.iter().any(|&r| under(&nodes, i, r)) {
+                expected.push(nodes[i].id);
+            } else {
+                live.push(i);
+            }
+        }
+        let mut removed = vec![];
+        assert_eq!(
+            scene.remove_many(&ids, |id| removed.push(id)),
+            Ok(expected.len())
+        );
+        removed.sort_by_key(|id| id.index);
+        assert_eq!(removed, expected);
+        assert!(scene.dirty_ranges().is_empty());
+        assert_eq!(
+            scene.dirty_count,
+            live.iter().filter(|&&i| nodes[i].dirty).count()
+        );
+        check_update(&mut scene, &mut nodes, &live);
+        for i in live {
+            let slot = scene.slot(nodes[i].id).unwrap();
+            assert_eq!(scene.mesh_refs()[slot].flags, i as u32 & 3);
+        }
+        scene.add_group(None, Transform::default());
+        assert!(removed.iter().all(|&id| !scene.contains(id)));
+    }
+}
+
+#[test]
+fn final_parents_and_atomic_errors() {
+    let mut s = Scene::new();
+    let t = Transform::at(Vec3::X);
+    let a = s.add_group(None, t);
+    let b = s.add_group(Some(a), t);
+    let stale = s.add_group(None, t);
+    s.remove(stale).unwrap();
+    s.update();
+    s.set_parents(&[(a, Some(b)), (b, Some(b)), (b, None)])
+        .unwrap();
+    assert!(s.dirty_ranges().is_empty());
+    assert_eq!(s.update().recomputed, 2);
+    assert_eq!(s.world(a).translation.x, 2.);
+    let v = s.structure_version();
+    let ranges = s.dirty_ranges().to_vec();
+    s.set_parents(&[(a, None), (a, Some(b))]).unwrap();
+    assert_eq!(
+        s.set_parents(&[(a, None), (b, Some(a)), (a, Some(b))]),
+        Err(SceneError::Cycle)
+    );
+    assert_eq!(
+        s.set_parents(&[(a, None), (b, Some(stale))]),
+        Err(SceneError::StaleNode)
+    );
+    assert_eq!(
+        s.set_parents(&[(a, None), (stale, None)]),
+        Err(SceneError::StaleNode)
+    );
+    assert_eq!(
+        s.remove_many(&[a, stale], |_| panic!()),
+        Err(SceneError::StaleNode)
+    );
+    assert_eq!(s.structure_version(), v);
+    assert_eq!(s.dirty_ranges(), ranges);
+    assert_eq!(s.update().recomputed, 0);
+    let mut removed = vec![];
+    assert_eq!(s.remove_many(&[a, b, b], |id| removed.push(id)), Ok(2));
+    assert_eq!(removed, [b, a]);
+}
+
+#[test]
+fn replace_resources_and_mesh() {
+    let mut s = Scene::new();
+    let plane = std::sync::Arc::new(Geometry::plane(1., 1., 1, 1));
+    let g = s.add_geometry(plane.clone());
+    let t = s.add_texture(Texture::new(1, 1, vec![0; 4], false));
+    let id = s.add_group(None, Transform::default());
+    let v = s.structure_version();
+    s.set_geometry(g, Geometry::new(vec![], vec![]));
+    assert_eq!(s.geometry_version(), 2);
+    assert_eq!(s.structure_version(), v + 1);
+    s.set_geometry(g, plane.clone());
+    assert!(std::sync::Arc::ptr_eq(&s.geometries()[0], &plane));
+    s.set_texture(t, Texture::new(2, 1, vec![255; 8], true));
+    assert_eq!(s.textures()[0].width, 2);
+    assert_eq!(s.texture_version(), 2);
+    for _ in 0..2 {
+        s.set_mesh(id, g, MaterialId(5)).unwrap();
+    }
+    assert_eq!(s.structure_version(), v + 3);
+    s.set_mesh(id, GeometryId(NONE), MaterialId(NONE)).unwrap();
+    s.update();
+    assert_eq!(s.mesh_refs()[0].geometry, NONE);
+    s.remove(id).unwrap();
+    assert_eq!(s.set_mesh(id, g, MaterialId(0)), Err(SceneError::StaleNode));
 }

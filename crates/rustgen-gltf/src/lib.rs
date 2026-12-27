@@ -51,8 +51,16 @@ pub struct Loaded {
     pub root: NodeId,
     /// glTF düğüm dizini → sahne düğümü (etkin sahnede olmayanlar `None`)
     pub nodes: Vec<Option<NodeId>>,
+    /// glTF düğüm adları, `nodes` ile aynı dizinde
+    pub node_names: Vec<Option<String>>,
+    /// Sahneye eklenen malzemelerin adları, eklenme sırasıyla
+    pub material_names: Vec<Option<String>>,
+    /// `Scene::lights`'a eklenen her ışığın glTF düğümü
+    pub light_nodes: Vec<usize>,
     /// Dünya konumuna yerleştirilmiş perspektif kameralar
     pub cameras: Vec<PerspectiveCamera>,
+    /// `cameras` ile aynı sırada glTF düğümleri
+    pub camera_nodes: Vec<usize>,
     /// Yok sayılan her özellik için bir satır
     pub warnings: Vec<String>,
 }

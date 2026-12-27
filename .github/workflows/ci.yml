@@ -67,18 +67,28 @@ jobs:
           key: render-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
       - run: cargo test --locked -p rustgen-render -- --nocapture
 
-  wasm:
-    name: wasm derleme denetimi
+  js:
+    name: wasm + JavaScript API testleri
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1
-      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c clippy --target wasm32-unknown-unknown
       - uses: actions/cache@v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
+            .tools
             target
           key: wasm-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
-      - run: cargo check --locked -p rustgen-web --target wasm32-unknown-unknown
+      - name: wasm-bindgen
+        run: |
+          want=$(awk '$0=="name = \"wasm-bindgen\""{getline; gsub(/version = |"/,""); print; exit}' Cargo.lock)
+          [ -x .tools/bin/wasm-bindgen ] || cargo install wasm-bindgen-cli --version "$want" --locked --root .tools
+      - run: cargo clippy --locked -p rustgen-web --all-features --target wasm32-unknown-unknown -- -D warnings
+      - run: js/build.sh
+      - run: npm ci
+        working-directory: bench/web
+      - run: npm test
+        working-directory: js

@@ -3,8 +3,8 @@ use crate::{
     layout::{BLEND, Class, Layout, Variant},
     textures::Textures,
 };
-use rustgen_core::{Alpha, Light, Scene, Vertex, VertexExt, World};
-use std::collections::HashMap;
+use rustgen_core::{Alpha, Geometry, Light, Scene, Vertex, VertexExt, World};
+use std::{collections::HashMap, sync::Arc};
 use wgpu::util::DrawIndexedIndirectArgs as Draw;
 
 #[derive(Default)]
@@ -12,6 +12,7 @@ pub struct Changes {
     pub structure: bool,
     pub world: bool,
     pub materials: bool,
+    pub textures: bool,
     pub lights: bool,
     pub refresh: bool,
     pub fallback: bool,
@@ -26,6 +27,7 @@ pub struct SceneCache {
     identity: Option<u64>,
     structure_version: u64,
     geometry_version: u64,
+    geometries: Vec<Arc<Geometry>>,
     texture_version: u64,
     ext_ready: bool,
     world_version: u64,
@@ -44,6 +46,16 @@ pub struct SceneCache {
 
 impl SceneCache {
     fn geometry(&mut self, scene: &Scene, b: &mut Buffers, upload: &mut Upload<'_>) {
+        let geometries = scene.geometries();
+        if self
+            .geometries
+            .iter()
+            .zip(geometries)
+            .any(|(old, new)| !Arc::ptr_eq(old, new))
+        {
+            self.clusters.clear();
+        }
+        geometries.clone_into(&mut self.geometries);
         self.geometry_draws.clear();
         self.spheres.clear();
         let mut vertex = 0;
@@ -180,7 +192,7 @@ impl SceneCache {
         let fresh = self.identity.replace(scene.id()) != Some(scene.id());
         let changed = fresh || self.structure_version != scene.structure_version();
         let world = self.world_version != scene.world_version();
-        let materials = fresh || self.material_version != scene.material_version();
+        let textures = fresh || self.texture_version != scene.texture_version();
         let lights = scene.lights != self.lights;
         let forced = std::mem::take(&mut self.regroup);
         let mut regroup = changed || forced;
@@ -189,6 +201,7 @@ impl SceneCache {
         let mut record = false;
         if fresh {
             self.textures = Textures::default();
+            self.geometries.clear();
             self.clusters.clear();
         }
         if fresh || self.geometry_version != scene.geometry_version() {
@@ -198,10 +211,14 @@ impl SceneCache {
             self.geometry_version = scene.geometry_version();
             self.ext_ready = false;
         }
-        if fresh || self.texture_version != scene.texture_version() {
-            record |= self.textures.append(scene.textures(), layout, upload);
+        let mut moved = false;
+        if textures {
+            let (relocated, refresh) = self.textures.sync(scene.textures(), layout, upload);
+            moved = relocated;
+            record |= refresh;
             self.texture_version = scene.texture_version();
         }
+        let materials = fresh || moved || self.material_version != scene.material_version();
         if changed {
             upload.replace(&mut b.worlds, scene.worlds());
             upload.replace(&mut b.meshes, scene.mesh_refs());
@@ -258,7 +275,8 @@ impl SceneCache {
             upload.replace(&mut b.lights, &self.packed_lights);
         }
         Changes {
-            structure: changed || forced || fallback,
+            structure: changed || forced || fallback || moved,
+            textures,
             fallback,
             world,
             materials,

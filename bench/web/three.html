@@ -3,14 +3,14 @@
 <script type=module>
 import * as S from './scene.js';
 const q = new URLSearchParams(location.search), n = +q.get('n'), mode = q.get('mode'), engine = q.get('engine');
-const gpu = engine.startsWith('webgpu'), batched = engine.endsWith('batched');
+const js = engine === 'rustgen-js', gpu = js || engine.startsWith('webgpu'), batched = engine.endsWith('batched');
 try {
-  const T = await import(gpu ? 'three/webgpu' : 'three');
+  const caught = S.catchDevice(), T = await S.threeModule(engine);
   const t00 = performance.now();
   const r = gpu ? new T.WebGPURenderer({ antialias: false, powerPreference: 'high-performance' }) : new T.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   if (gpu) await r.init();
-  if (gpu) r.frameAutoUpdate = false;   // döngü rAF'tan hızlı çizer; kare numarası her çizimde artmazsa gölge atlanır
-  if (gpu && !r.backend.isWebGPUBackend) throw Error('WebGPU yok, WebGL yedeğine düştü');
+  if (gpu && !js) r.frameAutoUpdate = false;   // döngü rAF'tan hızlı çizer; kare numarası her çizimde artmazsa gölge atlanır
+  if (gpu && !js && !r.backend.isWebGPUBackend) throw Error('WebGPU yok, WebGL yedeğine düştü');
   S.threeTone(r, S.TONE(q)); r.setSize(S.W, S.H);
   const { data, side } = S.objects(n), scene = new T.Scene(); scene.background = new T.Color(0x101418); await S.threeEnv(T, scene, S.ENV(q));
   const cam = new T.PerspectiveCamera(60, S.W / S.H, .1, side * 3);
@@ -21,8 +21,9 @@ try {
   if (!batched) {
     const ms = [];
     for (let i = 0; i < n; i++) { const o = i * 8, m = new T.Mesh(geos[data[o + 6]], mats[data[o + 7]]); m.position.set(data[o], data[o + 1], data[o + 2]); m.rotation.set(data[o + 3], data[o + 4], 0); scene.add(m); ms.push(m); }
-    if (mode === 'static') for (const m of ms) { m.updateMatrix(); m.matrixAutoUpdate = false; }   // three.js için önerilen en iyi ayar
+    if (mode !== 'dynamic') for (const m of ms) { m.updateMatrix(); m.matrixAutoUpdate = false; }   // three.js için önerilen en iyi ayar
     step = t => { if (mode === 'dynamic') for (let i = 0; i < n; i++) { const o = i * 8, m = ms[i]; m.rotation.set(data[o + 3] + t * data[o + 5], data[o + 4] + t * data[o + 5] * .7, 0); } };
+    if (mode === 'churn') { let k = 0, out = []; step = () => { const back = out; out = []; for (let i = 0; i < 200; i++) out.push(ms[k++ % n]); scene.remove(...out); if (back.length) scene.add(...back); }; }   // her karede 200 nesne silinir, önceki karede silinen 200'ü eklenir
   } else {
     // malzeme başına bir BatchedMesh: three.js'te uzman kullanıcının elle yazacağı hızlı yol
     let vc = 0, ic = 0; for (const g of geos) { vc += g.attributes.position.count; ic += g.index.count; }
@@ -32,11 +33,12 @@ try {
     for (let i = 0; i < n; i++) { const b = bs[data[i * 8 + 7]]; at.push([b, b.addInstance(b.gid[data[i * 8 + 6]])]); put(i, 0); }
     step = t => { if (mode === 'dynamic') for (let i = 0; i < n; i++) put(i, t); };
   }
-  const gl = gpu ? null : r.getContext(), dev = gpu ? r.backend.device : null;
+  const gl = gpu ? null : r.getContext(), dev = caught.dev;
   const still = S.threeShadow(T, r, scene, sun, scene.children.filter(o => o.isMesh), S.SHADOW(q, side * .87));
-  const draw = t => { if (gpu) r.updateFrame(); step(t); const p = S.cameraAt(t, side); cam.position.set(...p); cam.lookAt(0, 0, 0); r.render(scene, cam); };
+  const draw = t => { if (gpu && !js) r.updateFrame(); step(t); const p = S.cameraAt(t, side); cam.position.set(...p); cam.lookAt(0, 0, 0); r.render(scene, cam); };
   if (still) { draw(0); draw(0); still(); }
   const m = await S.measure(draw, S.fence(dev, gl), t00, r.domElement);
-  window.RESULT = { engine, mode, n, ...m, adapter: gpu ? dev.adapterInfo?.vendor + ' ' + dev.adapterInfo?.architecture : 'webgl' };
+  if (window.GPUERR) throw Error('GPU doğrulama hatası: ' + window.GPUERR);
+  window.RESULT = { engine, mode, n, ...m, ...(js && { draws: r.info.render.calls, uploaded: r.info.render.uploadedBytes, visible: await r.readVisibleCount() }), adapter: gpu ? dev.adapterInfo?.vendor + ' ' + dev.adapterInfo?.architecture : 'webgl' };
 } catch (e) { window.RESULT = { engine, mode, n, error: String(e.stack || e) }; }
 </script>

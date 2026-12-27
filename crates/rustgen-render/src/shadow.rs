@@ -80,9 +80,9 @@ impl Shadows {
         let resized = self.recordings.len() != views as usize;
         let (dirty, regroup) = if initial || changes.structure {
             (true, true)
-        } else if changes.materials {
+        } else if changes.materials || changes.textures {
             self.casters
-                .update_materials(scene, cache, upload.device, &p.maps)
+                .update_materials(scene, cache, upload.device, &p.maps, changes.textures)
         } else {
             (false, false)
         };

@@ -1,0 +1,12 @@
+{
+  "name": "rustgen",
+  "version": "0.7.0",
+  "private": true,
+  "description": "three.js'in sahne API'si, Rust'ta yazılmış GPU yönetimli bir çiziciyle.",
+  "license": "MIT",
+  "type": "module",
+  "exports": "./index.js",
+  "files": ["index.js", "src", "three", "pkg"],
+  "sideEffects": ["./src/native.js"],
+  "scripts": { "test": "node --test test/*.test.js" }
+}

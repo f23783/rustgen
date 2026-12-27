@@ -727,3 +727,26 @@ fn auto_mixed_shadow_slices_and_partial_refresh() {
     );
     assert!(mixed == t.target.pixels());
 }
+
+#[test]
+fn replace_geometry_and_mask_refresh_cached_shadows() {
+    let Stage {
+        mut scene,
+        material,
+        ..
+    } = cube();
+    let mut t = Test::new();
+    t.renderer.set_clustering(Clustering::Always);
+    let before = t.image(&mut scene);
+    scene.set_geometry(GeometryId(1), Geometry::cuboid(2., 2., 1.));
+    let after = t.check(&mut scene, 1);
+    assert!(before != after);
+    let map = scene.add_texture(Texture::new(1, 1, vec![255; 4], false));
+    scene.material_mut(material).alpha = Alpha::Mask(0.5);
+    scene.material_mut(material).color_map = Some(Map::new(map));
+    t.check(&mut scene, 1);
+    scene.set_texture(map, Texture::new(1, 1, vec![0; 4], false));
+    assert!(t.check(&mut scene, 1) != after);
+    scene.set_texture(map, Texture::new(2, 1, vec![255; 8], false));
+    assert!(t.check(&mut scene, 1) == after);
+}

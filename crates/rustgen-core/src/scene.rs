@@ -6,7 +6,10 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Affine3A, Quat, Vec3};
 use std::{
     ops::Range,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 /// Kuşaklı tutamaç: silinen düğümün tutamacı yeni düğümü göstermez.
@@ -14,6 +17,12 @@ use std::{
 pub struct NodeId {
     pub(crate) index: u32,
     pub(crate) generation: u32,
+}
+impl NodeId {
+    /// Yaşayan düğümler arasında tek; düğüm silinince yeniden kullanılabilir.
+    pub fn index(self) -> u32 {
+        self.index
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct GeometryId(pub u32);
@@ -143,6 +152,7 @@ struct Slot {
     parent: u32,
     index: u32,
     visible: bool,
+    moving: bool,
 }
 
 /// Her sahneye ayrı numara. Bellek adresi kimlik olamaz: aynı değişkene yeni sahne konabilir.
@@ -162,7 +172,7 @@ pub struct Scene {
     pub backdrop: Option<Backdrop>,
     pub environment: Option<Environment>,
     pub lights: Vec<Light>,
-    geometries: Vec<Geometry>,
+    geometries: Vec<Arc<Geometry>>,
     materials: Vec<Material>,
     textures: Vec<Texture>,
     environments: Vec<EnvironmentMap>,
@@ -179,6 +189,7 @@ pub struct Scene {
     meshes: Vec<MeshRef>,
     dirty: Vec<bool>,
     dirty_count: usize,
+    visibility_dirty: bool,
     ranges: Vec<Range<u32>>,
 }
 
@@ -198,12 +209,18 @@ impl Scene {
             ..Self::default()
         }
     }
-    pub fn add_geometry(&mut self, g: Geometry) -> GeometryId {
+    pub fn add_geometry(&mut self, g: impl Into<Arc<Geometry>>) -> GeometryId {
         let id = GeometryId(self.geometries.len() as u32);
-        self.geometries.push(g);
+        self.geometries.push(g.into());
         self.geometry_version += 1;
         self.structure_version += 1;
         id
+    }
+    /// Numarayı koruyarak geometriyi değiştirir.
+    pub fn set_geometry(&mut self, id: GeometryId, g: impl Into<Arc<Geometry>>) {
+        self.geometries[id.0 as usize] = g.into();
+        self.geometry_version += 1;
+        self.structure_version += 1;
     }
     pub fn add_material(&mut self, m: Material) -> MaterialId {
         let id = MaterialId(self.materials.len() as u32);
@@ -211,12 +228,17 @@ impl Scene {
         self.material_version += 1;
         id
     }
-    /// Yeni doku yalnız eklenir. Renk ve veri olarak iki türlü okunan görüntü iki kez eklenmelidir.
+    /// Renk ve veri olarak iki türlü okunan görüntü iki kez eklenmelidir.
     pub fn add_texture(&mut self, t: Texture) -> TextureId {
         let id = TextureId(self.textures.len() as u32);
         self.textures.push(t);
         self.texture_version += 1;
         id
+    }
+    /// Boyut, renk uzayı ve örnekleyici de değişebilir.
+    pub fn set_texture(&mut self, id: TextureId, t: Texture) {
+        self.textures[id.0 as usize] = t;
+        self.texture_version += 1;
     }
     /// Haritalar yalnız eklenir; numara hep aynı haritayı gösterir. Çizici bir haritayı ilk kullanıldığı karede süzer.
     pub fn add_environment(&mut self, map: EnvironmentMap) -> EnvironmentId {
@@ -230,7 +252,7 @@ impl Scene {
     pub fn textures(&self) -> &[Texture] {
         &self.textures
     }
-    pub fn geometries(&self) -> &[Geometry] {
+    pub fn geometries(&self) -> &[Arc<Geometry>] {
         &self.geometries
     }
     pub fn materials(&self) -> &[Material] {
@@ -283,6 +305,7 @@ impl Scene {
             parent,
             index,
             visible: true,
+            moving: false,
         });
         self.transforms.push(t);
         self.worlds.push(World {
@@ -305,18 +328,48 @@ impl Scene {
         id
     }
 
+    /// Gruba dönüştürmek için her iki numarayı da NONE yapın.
+    pub fn set_mesh(&mut self, id: NodeId, g: GeometryId, m: MaterialId) -> Result<(), SceneError> {
+        let slot = self.slot(id)?;
+        let mesh = &mut self.meshes[slot];
+        if (mesh.geometry, mesh.material) != (g.0, m.0) {
+            mesh.geometry = g.0;
+            mesh.material = m.0;
+            self.structure_version += 1;
+        }
+        Ok(())
+    }
+
     /// Alt ağacıyla birlikte siler; silinen düğüm sayısını döndürür.
     pub fn remove(&mut self, id: NodeId) -> Result<usize, SceneError> {
-        let root = self.slot(id)?;
+        self.remove_many(&[id], |_| {})
+    }
+
+    /// Alt ağaçların birleşimini siler. Her silinen düğümü bir kez bildirir.
+    pub fn remove_many(
+        &mut self,
+        ids: &[NodeId],
+        mut removed: impl FnMut(NodeId),
+    ) -> Result<usize, SceneError> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
         let n = self.len();
-        // Eski ebeveynin yeni slotu NONE ise bu dal da silinir.
-        let mut remap = Vec::with_capacity(n);
+        let mut remap = vec![0; n];
+        for &id in ids {
+            remap[self.slot(id)?] = NONE;
+        }
+        // İşlenmiş önekte NONE silinenleri, diğer değerler yeni slotları gösterir.
         let mut dst = 0;
         for src in 0..n {
             let mut node = self.slots[src];
             let handle = &mut self.handles[node.index as usize];
-            if src == root || (node.parent != NONE && remap[node.parent as usize] == NONE) {
-                remap.push(NONE);
+            if remap[src] == NONE || (node.parent != NONE && remap[node.parent as usize] == NONE) {
+                remap[src] = NONE;
+                removed(NodeId {
+                    index: node.index,
+                    generation: handle.generation,
+                });
                 handle.slot = NONE;
                 if let Some(next) = handle.generation.checked_add(1) {
                     handle.generation = next;
@@ -329,7 +382,7 @@ impl Scene {
                 node.parent = remap[node.parent as usize];
             }
             handle.slot = dst as u32;
-            remap.push(handle.slot);
+            remap[src] = handle.slot;
             if dst != src {
                 self.slots[dst] = node;
                 self.transforms[dst] = self.transforms[src];
@@ -350,52 +403,93 @@ impl Scene {
     }
 
     pub fn set_parent(&mut self, id: NodeId, parent: Option<NodeId>) -> Result<(), SceneError> {
-        let slot = self.slot(id)?;
-        let parent = parent
-            .map(|p| self.slot(p))
-            .transpose()?
-            .map_or(NONE, |p| p as u32);
-        if self.slots[slot].parent == parent {
+        self.set_parents(&[(id, parent)])
+    }
+
+    /// Son atama geçerlidir. Yalnız son durumda döngü aranır.
+    pub fn set_parents(&mut self, moves: &[(NodeId, Option<NodeId>)]) -> Result<(), SceneError> {
+        for &(id, parent) in moves {
+            self.slot(id)?;
+            if let Some(p) = parent {
+                self.slot(p)?;
+            }
+        }
+        let mut undo = Vec::with_capacity(moves.len());
+        for &(id, parent) in moves {
+            let slot = self.handles[id.index as usize].slot;
+            let node = &mut self.slots[slot as usize];
+            if !node.moving {
+                undo.push((slot, node.parent));
+                node.moving = true;
+            }
+            node.parent = parent.map_or(NONE, |p| self.handles[p.index as usize].slot);
+        }
+        undo.retain(|&(slot, old)| {
+            let node = &mut self.slots[slot as usize];
+            node.moving = false;
+            node.parent != old
+        });
+        if undo.is_empty() {
             return Ok(());
         }
-        let mut ancestor = parent;
-        let mut depth = 0;
-        while ancestor != NONE {
-            if ancestor as usize == slot {
+        let unordered = undo.iter().any(|&(slot, _)| {
+            let p = self.slots[slot as usize].parent;
+            p != NONE && p >= slot
+        });
+        let depths = if unordered {
+            let Some(depths) = self.depths() else {
+                for (slot, old) in undo {
+                    self.slots[slot as usize].parent = old;
+                }
                 return Err(SceneError::Cycle);
-            }
-            ancestor = self.slots[ancestor as usize].parent;
-            depth += 1;
+            };
+            Some(depths)
+        } else {
+            None
+        };
+        for (slot, _) in undo {
+            self.mark_dirty(slot as usize);
         }
-        let visible = self.slots[slot].visible as u32 & self.parent_visible(parent);
-        let visibility_changed = visible != self.meshes[slot].visible;
-        self.slots[slot].parent = parent;
-        self.mark_dirty(slot);
-        if parent != NONE && parent as usize > slot {
-            self.sort_by_depth(slot, depth);
+        if let Some(depths) = depths {
+            self.sort_by_depth(depths);
         }
-        if visibility_changed {
-            self.refresh_visibility();
-        }
+        self.visibility_dirty = true;
         self.structure_version += 1;
         Ok(())
     }
 
-    fn sort_by_depth(&mut self, moved: usize, depth: usize) {
-        let n = self.len();
-        self.ranges.clear(); // slotlar kayacak, eski aralıklar geçersiz
-        let mut dest = vec![0; n];
-        let mut offsets = vec![0; n];
-        // Ebeveyni daha ileride olan tek düğümün derinliği döngü denetiminden biliniyor.
-        for (i, node) in self.slots.iter().enumerate() {
-            let d = if i == moved {
-                depth
-            } else if node.parent == NONE {
+    fn depths(&self) -> Option<Vec<usize>> {
+        const UNKNOWN: usize = usize::MAX;
+        const ACTIVE: usize = UNKNOWN - 1;
+        let mut depths = vec![UNKNOWN; self.len()];
+        let mut path = Vec::new();
+        for i in 0..self.len() {
+            let mut p = i as u32;
+            while p != NONE && depths[p as usize] == UNKNOWN {
+                depths[p as usize] = ACTIVE;
+                path.push(p);
+                p = self.slots[p as usize].parent;
+            }
+            let mut depth = if p == NONE {
                 0
+            } else if depths[p as usize] == ACTIVE {
+                return None;
             } else {
-                dest[node.parent as usize] + 1
+                depths[p as usize] + 1
             };
-            dest[i] = d;
+            while let Some(slot) = path.pop() {
+                depths[slot as usize] = depth;
+                depth += 1;
+            }
+        }
+        Some(depths)
+    }
+
+    fn sort_by_depth(&mut self, mut dest: Vec<usize>) {
+        let n = self.len();
+        self.ranges.clear();
+        let mut offsets = vec![0; n];
+        for &d in &dest {
             offsets[d] += 1;
         }
         let mut start = 0;
@@ -445,7 +539,7 @@ impl Scene {
         let slot = self.slot(id)?;
         if self.slots[slot].visible != visible {
             self.slots[slot].visible = visible;
-            self.refresh_visibility();
+            self.visibility_dirty = true;
             self.structure_version += 1;
         }
         Ok(())
@@ -459,6 +553,21 @@ impl Scene {
             self.structure_version += 1;
         }
         Ok(())
+    }
+    /// Bütün düğümler, `mesh_refs` ile aynı sırada: ebeveyn çocuktan önce.
+    pub fn nodes(&self) -> impl Iterator<Item = NodeId> {
+        self.slots.iter().map(|s| self.id_at(s.index))
+    }
+    fn id_at(&self, index: u32) -> NodeId {
+        NodeId {
+            index,
+            generation: self.handles[index as usize].generation,
+        }
+    }
+    /// Panik: geçersiz tutamaç.
+    pub fn parent(&self, id: NodeId) -> Option<NodeId> {
+        let parent = self.slots[self.slot(id).expect("geçersiz düğüm")].parent;
+        (parent != NONE).then(|| self.id_at(self.slots[parent as usize].index))
     }
     pub fn contains(&self, id: NodeId) -> bool {
         self.slot(id).is_ok()
@@ -489,6 +598,10 @@ impl Scene {
 
     /// Kirli düğümlerin ve altlarının dünya matrisini yeniler, `dirty_ranges`'i yazar. Kare başına bir kez.
     pub fn update(&mut self) -> UpdateStats {
+        if self.visibility_dirty {
+            self.refresh_visibility();
+            self.visibility_dirty = false;
+        }
         if self.dirty_count == 0 {
             return UpdateStats::default();
         }
@@ -544,6 +657,7 @@ impl Scene {
     pub fn worlds(&self) -> &[World] {
         &self.worlds
     }
+    /// Ata görünürlüğü yalnız `update()` sonrasında günceldir.
     pub fn mesh_refs(&self) -> &[MeshRef] {
         &self.meshes
     }
@@ -551,7 +665,7 @@ impl Scene {
     pub fn dirty_ranges(&self) -> &[Range<u32>] {
         &self.ranges
     }
-    /// Düğüm ekleme/silme/taşıma, görünürlük, gölge bayrağı ve geometri eklemede artar. Artınca çizici her şeyi yeniden yükler.
+    /// Düğüm ekleme/silme/taşıma, görünürlük, gölge bayrağı, mesh ve geometri değişikliklerinde artar. Artınca çizici her şeyi yeniden yükler.
     pub fn structure_version(&self) -> u64 {
         self.structure_version
     }
