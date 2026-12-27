@@ -313,7 +313,7 @@ impl Scene {
         g: GeometryId,
         m: MaterialId,
     ) -> NodeId {
-        let parent = parent.map_or(NONE, |id| self.slot(id).expect("geçersiz ebeveyn") as u32);
+        let parent = parent.map_or(NONE, |id| self.slot(id).expect("invalid parent") as u32);
         let visible = self.parent_visible(parent);
         let slot = self.len() as u32;
         let index = self.free.pop().unwrap_or_else(|| {
@@ -631,7 +631,7 @@ impl Scene {
     }
     /// Panik: geçersiz tutamaç.
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
-        let parent = self.slots[self.slot(id).expect("geçersiz düğüm")].parent;
+        let parent = self.slots[self.slot(id).expect("invalid node")].parent;
         (parent != NONE).then(|| self.id_at(self.slots[parent as usize].index))
     }
     pub fn contains(&self, id: NodeId) -> bool {
@@ -646,10 +646,10 @@ impl Scene {
     }
     /// Panik: geçersiz tutamaç. `_mut` düğümü kirli işaretler.
     pub fn transform(&self, id: NodeId) -> &Transform {
-        &self.transforms[self.slot(id).expect("geçersiz düğüm")]
+        &self.transforms[self.slot(id).expect("invalid node")]
     }
     pub fn transform_mut(&mut self, id: NodeId) -> &mut Transform {
-        let slot = self.slot(id).expect("geçersiz düğüm");
+        let slot = self.slot(id).expect("invalid node");
         self.mark_dirty(slot);
         &mut self.transforms[slot]
     }
@@ -702,7 +702,7 @@ impl Scene {
     }
     /// Son `update` öncesindeki değere göre değil, son `update`'in yazdığı değere göre.
     pub fn world(&self, id: NodeId) -> Affine3A {
-        let [a, b, c] = self.worlds[self.slot(id).expect("geçersiz düğüm")].rows;
+        let [a, b, c] = self.worlds[self.slot(id).expect("invalid node")].rows;
         Affine3A::from_cols_array(&[
             a[0], b[0], c[0], a[1], b[1], c[1], a[2], b[2], c[2], a[3], b[3], c[3],
         ])

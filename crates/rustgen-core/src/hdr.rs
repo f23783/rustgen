@@ -45,30 +45,34 @@ pub enum HdrError {
 impl fmt::Display for HdrError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::MissingSignature => write!(f, "hdr: dosya '#?' imzasıyla başlamıyor"),
-            Self::MissingFormat => write!(f, "hdr: başlıkta FORMAT satırı yok"),
-            Self::UnsupportedFormat(name) => write!(
-                f,
-                "hdr: desteklenmeyen biçim {name:?} (yalnız 32-bit_rle_rgbe)"
-            ),
-            Self::MissingSize => write!(f, "hdr: başlıkta '-Y N +X M' boyut satırı yok"),
+            Self::MissingSignature => {
+                write!(f, "hdr: the file does not start with the '#?' signature")
+            }
+            Self::MissingFormat => write!(f, "hdr: no FORMAT line in the header"),
+            Self::UnsupportedFormat(name) => {
+                write!(f, "hdr: unsupported format {name:?} (only 32-bit_rle_rgbe)")
+            }
+            Self::MissingSize => write!(f, "hdr: no '-Y N +X M' size line in the header"),
             Self::UnsupportedOrientation(line) => write!(
                 f,
-                "hdr: desteklenmeyen tarama yönü {line:?} (yalnız '-Y N +X M')"
+                "hdr: unsupported scan direction {line:?} (only '-Y N +X M')"
             ),
-            Self::EmptyImage => write!(f, "hdr: genişlik ya da yükseklik sıfır"),
+            Self::EmptyImage => write!(f, "hdr: width or height is zero"),
             Self::TooLarge { width, height } => {
-                write!(f, "hdr: {width}x{height} çok büyük (en çok 2^27 piksel)")
+                write!(
+                    f,
+                    "hdr: {width}x{height} is too large (at most 2^27 pixels)"
+                )
             }
-            Self::Truncated => write!(f, "hdr: piksel verisi eksik"),
-            Self::OldRle => write!(f, "hdr: eski RLE sıkıştırması desteklenmiyor"),
+            Self::Truncated => write!(f, "hdr: pixel data is incomplete"),
+            Self::OldRle => write!(f, "hdr: the old RLE compression is not supported"),
             Self::BadScanline { row } => {
                 write!(
                     f,
-                    "hdr: {row}. satırın RLE başlığı bozuk ya da genişliği farklı"
+                    "hdr: row {row} has a broken RLE header or a different width"
                 )
             }
-            Self::BadRun { row } => write!(f, "hdr: {row}. satırda bozuk RLE paketi"),
+            Self::BadRun { row } => write!(f, "hdr: broken RLE packet in row {row}"),
         }
     }
 }

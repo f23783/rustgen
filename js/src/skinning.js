@@ -28,7 +28,7 @@ export class SkinnedMesh extends Mesh {
   get skeleton() { return this._skeleton; }
   set skeleton(v) { this._skeleton = v; this._bridge?.rebind.push(this); }
   get bindMode() { return AttachedBindMode; }
-  set bindMode(v) { if (v !== AttachedBindMode) warn('SkinnedMesh.bindMode yalnız AttachedBindMode olabilir'); }
+  set bindMode(v) { if (v !== AttachedBindMode) warn('SkinnedMesh.bindMode can only be AttachedBindMode'); }
   get bindMatrixInverse() { return new Matrix4().copy(this.matrixWorld).invert(); }
   bind(skeleton, bindMatrix) { if (bindMatrix === undefined) { skeleton.calculateInverses(); bindMatrix = this.matrixWorld; } this.bindMatrix.copy(bindMatrix); this.skeleton = skeleton; }
   pose() { this.skeleton.pose(); }
@@ -48,4 +48,4 @@ const three = ThreeSkinnedMesh.prototype; SkinnedMesh.prototype.normalizeSkinWei
 for (const name of ['computeBoundingBox', 'computeBoundingSphere', 'raycast']) SkinnedMesh.prototype[name] = function (...args) { return this._ready ? three[name].apply(this, args) : this._withPose(() => three[name].apply(this, args)); };
 
 /** three.js `SkeletonUtils` bunu içe aktarır; çizgiler henüz çizilmediği için kullanılamaz. */
-export class SkeletonHelper { constructor() { throw Error('rustgen: SkeletonHelper desteklenmiyor'); } }
+export class SkeletonHelper { constructor() { throw Error('rustgen: SkeletonHelper is not supported'); } }

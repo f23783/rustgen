@@ -99,7 +99,7 @@ fn texture_and_geometry_versions_are_independent() {
 }
 
 #[test]
-#[should_panic(expected = "rgba uzunluğu")]
+#[should_panic(expected = "rgba length")]
 fn texture_rejects_wrong_length() {
     rustgen_core::Texture::new(2, 2, vec![0u8; 15], false);
 }

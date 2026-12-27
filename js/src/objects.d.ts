@@ -15,7 +15,7 @@ export class Group<TEventMap extends Object3DEventMap = Object3DEventMap> extend
   readonly isGroup: true;
 }
 
-/** Mesh başına tek malzeme. Aynı geometri ve malzemeyi paylaşan mesh'ler kendiliğinden tek çizimde toplanır. */
+/** One material per mesh. Meshes that share a geometry and a material are gathered into a single draw automatically. */
 export class Mesh<TGeometry extends BufferGeometry = BufferGeometry, TMaterial extends Material = Material, TEventMap extends Object3DEventMap = Object3DEventMap> extends Object3D<TEventMap> {
   constructor(geometry?: TGeometry, material?: TMaterial);
   readonly isMesh: true;
@@ -34,7 +34,7 @@ export class Mesh<TGeometry extends BufferGeometry = BufferGeometry, TMaterial e
 export class Scene<TEventMap extends Object3DEventMap = Object3DEventMap> extends Object3D<TEventMap> {
   constructor();
   readonly isScene: true;
-  /** `null` siyahtır; tuval saydam olamaz. */
+  /** `null` is black; the canvas cannot be transparent. */
   background: Color | Texture | null;
   backgroundBlurriness: number;
   backgroundIntensity: number;
@@ -42,9 +42,9 @@ export class Scene<TEventMap extends Object3DEventMap = Object3DEventMap> extend
   environment: Texture | null;
   environmentIntensity: number;
   environmentRotation: Euler;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   fog: unknown;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   overrideMaterial: Material | null;
   copy(source: Scene, recursive?: boolean): this;
 }
@@ -61,16 +61,16 @@ export class PerspectiveCamera extends Object3D {
   readonly matrixWorldInverse: Matrix4;
   readonly projectionMatrix: Matrix4;
   readonly projectionMatrixInverse: Matrix4;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   view: unknown;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   filmOffset: number;
   getEffectiveFOV(): number;
-  /** three.js uyumu için; izdüşüm zaten her karede alanlardan hesaplanır. */
+  /** For three.js compatibility; the projection is computed from the fields every frame anyway. */
   updateProjectionMatrix(): void;
   copy(source: PerspectiveCamera, recursive?: boolean): this;
 }
-/** Tek kamera türü perspektiftir. */
+/** Perspective is the only kind of camera. */
 export type Camera = PerspectiveCamera;
 
 declare class Light extends Object3D {
@@ -90,15 +90,15 @@ export class AmbientLight extends Light {
 export interface LightShadow<TCamera = unknown> {
   readonly type: string;
   camera: TCamera;
-  /** Kare olmalı; genişliği kullanılır. */
+  /** Must be square; the width is used. */
   mapSize: Vector2;
   bias: number;
   normalBias: number;
   radius: number;
   intensity: number;
-  /** @deprecated Gerekmez: harita zaten yalnız sahne değişince çizilir. */
+  /** @deprecated Not needed: the map is drawn only when the scene changes anyway. */
   autoUpdate: boolean;
-  /** @deprecated Gerekmez: harita zaten yalnız sahne değişince çizilir. */
+  /** @deprecated Not needed: the map is drawn only when the scene changes anyway. */
   needsUpdate: boolean;
   copy(source: LightShadow<TCamera>): this;
 }

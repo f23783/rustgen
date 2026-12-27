@@ -74,7 +74,7 @@ impl Textures {
                     .checked_mul(i.height as usize)
                     .and_then(|n| n.checked_mul(4));
                 if i.rgba.is_empty() || Some(i.rgba.len()) != len {
-                    return Err(Error::Image("Geçersiz RGBA8 boyutu".into()));
+                    return Err(Error::Image("invalid RGBA8 size".into()));
                 }
                 Ok(Texture::new(i.width, i.height, i.rgba, false))
             })

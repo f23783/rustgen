@@ -118,7 +118,7 @@ fn decode_limited(image: &EncodedImage, remaining: usize) -> Result<DecodedImage
     if u64::from(width) * u64::from(height) > (remaining / 4) as u64
         || decoder.total_bytes() > IMAGE_LIMIT as u64
     {
-        return Err(Error::Image("Görüntü çok büyük".into()));
+        return Err(Error::Image("image too large".into()));
     }
     let decoded = image::DynamicImage::from_decoder(decoder).map_err(error)?;
     Ok(DecodedImage {

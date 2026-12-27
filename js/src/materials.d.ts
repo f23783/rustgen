@@ -1,4 +1,4 @@
-// Malzemeler. @deprecated işaretli özellikler okunur ve yazılır ama çizime etkisi yoktur; varsayılandan farklı değer konsola bir kez uyarı düşürür.
+// Materials. Properties marked @deprecated can be read and written but do not affect drawing; a non-default value logs a warning to the console once.
 import { Blending, NormalMapTypes, Side } from '../three/constants.js';
 import { EventDispatcher } from '../three/core/EventDispatcher.js';
 import { Color, ColorRepresentation } from '../three/math/Color.js';
@@ -10,63 +10,63 @@ type Values<T> = { [K in keyof T]?: T[K] extends Color ? ColorRepresentation : T
 export interface MaterialProperties {
   name: string;
   userData: Record<string, any>;
-  /** `BackSide` iki yüzlü çizilir. */
+  /** `BackSide` is drawn double-sided. */
   side: Side;
   opacity: number;
   transparent: boolean;
   alphaTest: number;
   vertexColors: boolean;
-  /** Yalnız saydam malzemede etkili; saydam yüzey derinliğe hiç yazmaz. */
+  /** Affects only transparent materials; a transparent surface never writes depth. */
   depthWrite: boolean;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   blending: Blending;
-  /** @deprecated rustgen'de etkisi yok; `mesh.visible` kullan. */
+  /** @deprecated Has no effect in rustgen; use `mesh.visible`. */
   visible: boolean;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   depthTest: boolean;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   colorWrite: boolean;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   alphaHash: boolean;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   alphaToCoverage: boolean;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   premultipliedAlpha: boolean;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   polygonOffset: boolean;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   polygonOffsetFactor: number;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   polygonOffsetUnits: number;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   dithering: boolean;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   toneMapped: boolean;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   clippingPlanes: unknown[] | null;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   clipShadows: boolean;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   shadowSide: Side | null;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   stencilWrite: boolean;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   precision: 'highp' | 'mediump' | 'lowp' | null;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   forceSinglePass: boolean;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   wireframe: boolean;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   fog: boolean;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   alphaMap: Texture | null;
-  /** @deprecated rustgen'de etkisi yok; `scene.environment` kullan. */
+  /** @deprecated Has no effect in rustgen; use `scene.environment`. */
   envMap: Texture | null;
-  /** @deprecated rustgen'de etkisi yok; `scene.environmentIntensity` kullan. */
+  /** @deprecated Has no effect in rustgen; use `scene.environmentIntensity`. */
   envMapIntensity: number;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   lightMap: Texture | null;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   lightMapIntensity: number;
 }
 export type MaterialParameters = Values<MaterialProperties>;
@@ -78,7 +78,7 @@ export class Material extends EventDispatcher<{ dispose: {} }> {
   uuid: string;
   readonly type: string;
   readonly version: number;
-  /** Gerekmez: malzeme değişikliği kendisi izler. */
+  /** Not needed: materials track changes themselves. */
   set needsUpdate(value: boolean);
   setValues(values?: MaterialParameters): void;
   clone(): this;
@@ -90,13 +90,13 @@ export interface Material extends MaterialProperties {}
 export interface MeshBasicMaterialProperties extends MaterialProperties {
   color: Color;
   map: Texture | null;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   aoMap: Texture | null;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   aoMapIntensity: number;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   specularMap: Texture | null;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   reflectivity: number;
 }
 export type MeshBasicMaterialParameters = Values<MeshBasicMaterialProperties>;
@@ -115,7 +115,7 @@ export interface MeshStandardMaterialProperties extends MaterialProperties {
   emissiveIntensity: number;
   flatShading: boolean;
   map: Texture | null;
-  /** `metalnessMap` ile aynı boyutta ve aynı uv dönüşümünde olmalı. */
+  /** Must have the same size and uv transform as `metalnessMap`. */
   roughnessMap: Texture | null;
   metalnessMap: Texture | null;
   normalMap: Texture | null;
@@ -123,17 +123,17 @@ export interface MeshStandardMaterialProperties extends MaterialProperties {
   aoMap: Texture | null;
   aoMapIntensity: number;
   emissiveMap: Texture | null;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   bumpMap: Texture | null;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   bumpScale: number;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   displacementMap: Texture | null;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   displacementScale: number;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   displacementBias: number;
-  /** @deprecated Yalnız teğet uzayı desteklenir. */
+  /** @deprecated Only tangent space is supported. */
   normalMapType: NormalMapTypes;
 }
 export type MeshStandardMaterialParameters = Values<MeshStandardMaterialProperties>;

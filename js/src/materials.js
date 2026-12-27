@@ -41,8 +41,8 @@ export class Material extends EventDispatcher {
   set needsUpdate(v) { if (v === true) { this.version++; this._touch(); } }
   setValues(values) {
     if (values !== undefined) for (const [key, v] of Object.entries(values)) {
-      if (v === undefined) { warn(`${this.type}: '${key}' undefined verildi`); continue; }
-      const old = this[key]; if (old === undefined) { warn(`${this.type} içinde '${key}' yok`); continue; }
+      if (v === undefined) { warn(`${this.type}: '${key}' was given as undefined`); continue; }
+      const old = this[key]; if (old === undefined) { warn(`${this.type} has no '${key}'`); continue; }
       if (old?.isColor) old.set(v); else this[key] = v;
     }
   }
@@ -56,9 +56,9 @@ export class Material extends EventDispatcher {
   }
   /** Çiziciye giden biçim: yüz, saydamlık ve bayraklar. */
   _bits() {
-    if (this._side === BackSide) warn('BackSide desteklenmiyor, iki yüz de çizilir');
-    if (this._transparent && this._alphaTest > 0) warn('transparent ve alphaTest birlikte desteklenmiyor, yalnız alphaTest uygulanır');
-    if (!this._depthWrite && !this._transparent) warn('depthWrite = false yalnız saydam malzemede etkili');
+    if (this._side === BackSide) warn('BackSide is not supported, both sides are drawn');
+    if (this._transparent && this._alphaTest > 0) warn('transparent and alphaTest are not supported together, only alphaTest is applied');
+    if (!this._depthWrite && !this._transparent) warn('depthWrite = false only affects transparent materials');
     return (this.isMeshBasicMaterial ? 1 : 0) | (this._side === FrontSide ? 0 : 2) | (this._alphaTest > 0 ? 4 : this._transparent ? 8 : 0) | (this._vertexColors ? 16 : 0) | (this._flatShading ? 32 : 0);
   }
 }

@@ -34,7 +34,7 @@ export class Mesh extends Object3D {
     if (source._influences !== undefined || this._influences !== undefined) { this.morphTargetInfluences = source._influences?.slice(); this.morphTargetDictionary = source.morphTargetDictionary && { ...source.morphTargetDictionary }; } return this;
   }
 }
-function shape(geometry) { if (!geometry?.isBufferGeometry) throw TypeError('rustgen: Mesh bir BufferGeometry bekler'); return geometry; }
+function shape(geometry) { if (!geometry?.isBufferGeometry) throw TypeError('rustgen: Mesh expects a BufferGeometry'); return geometry; }
 function check(material) { if (!material?.isMeshBasicMaterial && !material?.isMeshStandardMaterial) throw TypeError(Array.isArray(material) ? 'rustgen: mesh başına tek malzeme desteklenir' : 'rustgen: Mesh, MeshStandardMaterial ya da MeshBasicMaterial bekler'); return material; }
 Mesh.prototype.isMesh = true; Mesh.prototype.type = 'Mesh';
 Object.assign(Mesh.prototype, { _influences: undefined, _sent: null, morphTargetDictionary: undefined });   // yalnız morph'lu mesh'te nesneye yazılır; her mesh'i büyütmek 50 bin nesnede ölçülür

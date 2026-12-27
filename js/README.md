@@ -1,68 +1,68 @@
 # rustgen
 
-**In English:** three.js r188's class names and behaviour on a GPU-driven renderer written in Rust (WebAssembly + WebGPU). Change the import, keep your scene code. TypeScript types included. Needs a browser with WebGPU; there is no WebGL fallback. The rest of the documentation is in Turkish.
+three.js r188's class names and behaviour; the drawing is done in Rust (wasm + WebGPU). Change the import, keep your scene code. TypeScript types are included. Needs a browser with WebGPU; there is no WebGL fallback.
 
-three.js r188'in sınıf adları ve davranışı; çizim Rust'ta (wasm + WebGPU). Ölçümler ve kaynak: [github.com/f23783/rustgen](https://github.com/f23783/rustgen).
+With many objects it is several times faster than three.js: 50,000 separately spinning meshes take 11 ms per frame on screen instead of 69–71 ms, 500 animated characters 5.2–5.7 ms instead of 30–34 ms (RTX 4060 Laptop, three.js WebGL). With a handful of objects three.js WebGL is faster. All measurements and the source: [github.com/f23783/rustgen](https://github.com/f23783/rustgen).
 
 ```sh
 npm install rustgen
 ```
 
-Var olan kodda değişen satır:
+The line that changes in existing code:
 
 ```js
-import * as THREE from 'rustgen';           // önce: from 'three/webgpu'
+import * as THREE from 'rustgen';           // before: from 'three/webgpu'
 const renderer = new THREE.WebGPURenderer();
-await renderer.init();                       // three.js'te de böyle; setAnimationLoop bunu kendi yapar
+await renderer.init();                       // same as in three.js; setAnimationLoop does it by itself
 ```
 
-Paketleyici şart değil: paket düz ES modülleridir, `index.js`'i import map ile gösterip klasörü sunman yeter. wasm dosyası (650 KB gzip) içe aktarırken kendiliğinden iner.
+You do not need a bundler: the package is plain ES modules, so it is enough to point an import map at `index.js` and serve the folder. The wasm file (650 KB gzipped) downloads by itself on import.
 
-## three.js eklentileri, TypeScript ve paketleyiciler
-Değiştirilmemiş eklentiler, `three` adı rustgen'e çözülürse çalışır; denenenler `OrbitControls`, `BufferGeometryUtils` ve `SkeletonUtils`. Bunun için `three`'yi de kur ve yalnız tam `three` adını yönlendir:
+## three.js addons, TypeScript and bundlers
+Unmodified addons work if the name `three` resolves to rustgen; `OrbitControls`, `BufferGeometryUtils` and `SkeletonUtils` have been tried. For this, install `three` as well and redirect only the exact name `three`:
 
 ```js
 // vite.config.js
 export default {
   resolve: { alias: [{ find: /^three$/, replacement: 'rustgen' }] },   // webpack: alias: { three$: 'rustgen' }
-  optimizeDeps: { exclude: ['rustgen', 'three'] },                      // Vite 7 ve öncesinde gerekli
-  build: { target: 'es2022' },                                          // Vite 6 ve öncesinde gerekli
+  optimizeDeps: { exclude: ['rustgen', 'three'] },                      // needed in Vite 7 and earlier
+  build: { target: 'es2022' },                                          // needed in Vite 6 and earlier
 };
 ```
 
-Tipler paketin içindedir. three.js'ten kopyalanan sınıflarınki `@types/three`'nindir; desteklenmeyen sınıf derlenmez, etkisi olmayan özellik editörde üstü çizili görünür. Eklentilerin tipleri için `@types/three` kur ve `tsconfig.json`'a `"paths": { "three": ["./node_modules/rustgen"] }` ekle.
+The types are inside the package. Those of the classes copied from three.js come from `@types/three`; an unsupported class does not compile, and a property without effect is struck through in the editor. For the addons' types install `@types/three` and add `"paths": { "three": ["./node_modules/rustgen"] }` to `tsconfig.json`.
 
-Denenenler: Vite 6, 7 ve 8, webpack 5, paketleyicisiz import map, TypeScript 5.9 ve 7.1. esbuild tek başına wasm dosyasını taşımaz: `pkg/rustgen_web_bg.wasm`'ı çıktının bir üstündeki `pkg/` klasörüne kopyala ya da `--external:rustgen` kullan. Node'da içe aktarmak ve sahne kurmak çalışır, çizmek tarayıcı ister.
+Tried with: Vite 6, 7 and 8, webpack 5, an import map without a bundler, TypeScript 5.9 and 7.1. esbuild alone does not carry the wasm file along: copy `pkg/rustgen_web_bg.wasm` into a `pkg/` folder one level above the output, or use `--external:rustgen`. In Node, importing and building a scene work; drawing needs a browser.
 
-## Var
-- **Sahne:** `Object3D`, `Group`, `Mesh`, `Scene` (renk ya da HDR arka plan, ortam haritası), `PerspectiveCamera`, `AmbientLight`, `DirectionalLight`, `PointLight`, gölgeler, katmanlar.
-- **Malzeme:** `MeshStandardMaterial`, `MeshBasicMaterial`; `map`, `normalMap`, `roughnessMap`, `metalnessMap`, `aoMap`, `emissiveMap`, `alphaTest`, `transparent`, köşe rengi.
-- **Animasyon:** `AnimationMixer`, `AnimationAction`, `AnimationClip`, bütün iz türleri, `AnimationUtils`, `SkinnedMesh`, `Skeleton`, `Bone`. `SkeletonUtils.clone` değiştirilmeden çalışır.
-- **Morph:** `morphAttributes` (konum, normal, renk; göreli ya da mutlak), `morphTargetInfluences`, `morphTargetDictionary`, `updateMorphTargets`, glTF hedefleri, varsayılan ağırlıkları, adları ve ağırlık izleri. Hedef sayısının sınırı yok; iskelet, gölge, maske ve saydamlıkla birlikte çalışır.
-- **Yükleyici:** `GLTFLoader`, `TextureLoader`, `HDRLoader`; bunlar rustgen'in kendisinin, `three/addons`'tan alma.
-- **three.js'ten değiştirilmeden kopyalanan (MIT, `three/`):** bütün matematik sınıfları, bütün hazır geometriler, `BufferGeometry`, eğriler, `Raycaster`, dokular, `FileLoader`, `Controls`.
+## What is there
+- **Scene:** `Object3D`, `Group`, `Mesh`, `Scene` (colour or HDR background, environment map), `PerspectiveCamera`, `AmbientLight`, `DirectionalLight`, `PointLight`, shadows, layers.
+- **Materials:** `MeshStandardMaterial`, `MeshBasicMaterial`; `map`, `normalMap`, `roughnessMap`, `metalnessMap`, `aoMap`, `emissiveMap`, `alphaTest`, `transparent`, vertex colours.
+- **Animation:** `AnimationMixer`, `AnimationAction`, `AnimationClip`, all track types, `AnimationUtils`, `SkinnedMesh`, `Skeleton`, `Bone`. `SkeletonUtils.clone` works unmodified.
+- **Morph:** `morphAttributes` (position, normal, colour; relative or absolute), `morphTargetInfluences`, `morphTargetDictionary`, `updateMorphTargets`, glTF targets with their default weights, names and weight tracks. There is no limit on the number of targets; it works together with skeletons, shadows, masking and transparency.
+- **Loaders:** `GLTFLoader`, `TextureLoader`, `HDRLoader`; these are rustgen's own, do not take them from `three/addons`.
+- **Copied unchanged from three.js (MIT, `three/`):** all maths classes, all built-in geometries, `BufferGeometry`, curves, `Raycaster`, textures, `FileLoader`, `Controls`.
 
-## Hız için bilmen gerekenler
-- Bir karenin JS bedeli **değişen** nesne sayısıyla büyür, toplamla değil. `matrixAutoUpdate = false`, elle birleştirme ya da `BatchedMesh` gerekmez.
-- Aynı geometri ve malzemeyi paylaş; tek tek yazılmış mesh'ler kendiliğinden tek çizimde toplanır.
-- Çok nesneyi tek çağrıda sil: `scene.remove(...liste)`. Tek tek silmek, three.js'te olduğu gibi, büyük `children` dizisini her seferinde kaydırır.
-- Animasyonlu kemiğin değeri wasm'da durur; `bone.position` okumak onu çeker. Her karede bütün kemikleri okumak bu kazancı geri verir.
-- `morphTargetInfluences` three.js'teki gibi düz bir dizidir: istediğin an yaz, ayrı çağrı gerekmez. Bedeli kare başına ağırlık sayısı kadar karşılaştırmadır. Ağırlığı sıfır olan ya da köşeyi oynatmayan hedefin GPU'da bedeli yoktur.
-- Nesne eklemek, silmek, gizlemek bütün sahnenin GPU'ya yeniden yüklenmesine yol açar (50 bin nesnede 3,4 MB). Geometri içeriği değiştirmek bütün geometrileri yeniden yükler; her karede yapma.
+## What to know about speed
+- The JS cost of a frame grows with the number of objects that **changed**, not with the total. `matrixAutoUpdate = false`, merging by hand and `BatchedMesh` are not needed.
+- Share geometries and materials; meshes written one by one are gathered into a single draw automatically.
+- Remove many objects in one call: `scene.remove(...list)`. Removing them one by one shifts the large `children` array every time, as in three.js.
+- An animated bone's value stays in wasm; reading `bone.position` fetches it. Reading every bone every frame gives this gain back.
+- `morphTargetInfluences` is a plain array as in three.js: write to it whenever you like, no extra call is needed. It costs one comparison per weight per frame. A target whose weight is zero, or that does not move a vertex, costs nothing on the GPU.
+- Adding, removing or hiding an object uploads the whole scene to the GPU again (3.4 MB with 50,000 objects). Changing a geometry's contents uploads all geometries again; do not do it every frame.
 
-## three.js'ten farklar
-- Etkisi olmayan bir özelliğe varsayılandan farklı değer yazılırsa konsola bir kez uyarı düşer.
-- `position`, `color` gibi alanlar değişikliği kendisi izler. `updateMatrixWorld()` ve `updateProjectionMatrix()` durur ama gerekmez; malzemede `needsUpdate` da gerekmez. Dokuda ve geometri niteliğinde `needsUpdate = true` gerekir.
-- `matrixAutoUpdate = false` three.js'teki gibi çalışır (`matrix`'e yazdıktan sonra `updateMatrixWorld()` ya da `matrixWorldNeedsUpdate = true`), ama kayma (shear) saklanmaz.
-- glTF morph hedefinde `POSITION` ya da `NORMAL` yoksa kayma sıfırdır (glTF kuralı); three.js oraya temel niteliği koyar ve onu ikinci kez ekler.
-- Aynı glTF mesh'ini kullanan iki düğümün mesh'leri ayrı ad alır. three.js ikisine aynı adı verir ve ağırlık izini ilkine yazar.
-- `morphTargetInfluences[ad]` gibi tek hedefli iz, aynı mesh'in bütün dizisini yazan izden sonra uygulanır; three.js'te sıra, eylemlerin başlama sırasıdır.
-- Aynı anda çizilen iki ağaç ortak nesne içeremez; yalnız en üstteki nesne çizilir.
-- Tuval her zaman opaktır; `scene.background = null` siyahtır.
-- Saydam yüzeyler derinliğe yazmaz (`depthWrite: false` gibi).
-- `SkinnedMesh.bindMode` yalnız `AttachedBindMode` (glTF kuralı). Kemikler sahnede olmalıdır.
-- `dispose()` GPU kopyasını, onu kullanan son nesne gidince bırakır. Ortam haritaları sahneyle yaşar.
-- Yok: `InstancedMesh` ve `BatchedMesh` (gerekmez), `BackSide`, çoklu malzeme, çizgi, nokta, `Sprite`, `SkeletonHelper`, `SpotLight`, `HemisphereLight`, `OrthographicCamera`, `RenderTarget`, sis, kenar yumuşatma, düğüm malzemeleri (TSL), WebGL yedeği.
+## Differences from three.js
+- Writing a non-default value to a property without effect logs a warning to the console, once.
+- Fields such as `position` and `color` track changes themselves. `updateMatrixWorld()` and `updateProjectionMatrix()` exist but are not needed; materials do not need `needsUpdate` either. Textures and geometry attributes do need `needsUpdate = true`.
+- `matrixAutoUpdate = false` works as in three.js (after writing to `matrix`, call `updateMatrixWorld()` or set `matrixWorldNeedsUpdate = true`), but shear is not kept.
+- If a glTF morph target has no `POSITION` or `NORMAL`, the offset is zero (the glTF rule); three.js puts the base attribute there and adds it a second time.
+- The meshes of two nodes that use the same glTF mesh get different names. three.js gives both the same name and applies the weight track to the first.
+- A single-target track such as `morphTargetInfluences[name]` is applied after a track that writes the same mesh's whole array; in three.js the order is the order in which the actions started.
+- Two trees drawn at the same time cannot share objects; only a top-level object can be drawn.
+- The canvas is always opaque; `scene.background = null` is black.
+- Transparent surfaces do not write depth (like `depthWrite: false`).
+- `SkinnedMesh.bindMode` can only be `AttachedBindMode` (the glTF rule). Bones must be in the scene.
+- `dispose()` releases the GPU copy when the last object using it is gone. Environment maps live as long as the scene.
+- Not there: `InstancedMesh` and `BatchedMesh` (not needed), `BackSide`, multiple materials, lines, points, `Sprite`, `SkeletonHelper`, `SpotLight`, `HemisphereLight`, `OrthographicCamera`, `RenderTarget`, fog, antialiasing, node materials (TSL), a WebGL fallback.
 
-## Geliştirme
-`js/build.sh` wasm'ı derler. `node js/vendor.mjs` kopyalanan three.js dosyalarını ve tipleri yeniler. `(cd js && npm test)` wasm sahnesini gerçek three.js'le, tipleri de çalışan API'yle karşılaştırır (önce `(cd bench/web && npm ci)` ve `(cd js && npm ci)`). Örnek sayfa: `js/`'yi sun, `ornek/`'i aç. Piksel eşliği: `bench/eslik.sh`.
+## Development
+`js/build.sh` builds the wasm. `node js/vendor.mjs` refreshes the copied three.js files and types. `(cd js && npm test)` compares the wasm scene with the real three.js and the types with the running API (first `(cd bench/web && npm ci)` and `(cd js && npm ci)`). Example page: serve `js/` and open `ornek/`. Pixel parity: `bench/eslik.sh`.

@@ -46,7 +46,7 @@ class Kind {
 const KEYS = ['position', 'normal', 'uv', 'uv1', 'color', 'tangent', 'skinIndex', 'skinWeight'], SIZE = [3, 3, 2, 2, 4, 4, 4, 4];
 function numbers(attribute, size, count) {
   if (attribute === undefined) return undefined;
-  if (attribute.count < count) throw Error(`rustgen: geometri niteliklerinin uzunluğu farklı (${attribute.count} < ${count})`);
+  if (attribute.count < count) throw Error(`rustgen: geometry attributes differ in length (${attribute.count} < ${count})`);
   if (attribute.itemSize === size && attribute.array instanceof Float32Array && !attribute.isInterleavedBufferAttribute) return attribute.array.subarray(0, count * size);
   const out = new Float32Array(count * size), n = Math.min(size, attribute.itemSize);
   for (let i = 0; i < count; i++) { for (let c = 0; c < n; c++) out[i * size + c] = attribute.getComponent(i, c); if (size === 4 && n === 3) out[i * 4 + 3] = 1; }
@@ -65,7 +65,7 @@ function morphChanged(g, s) {
 function morphs(g) {
   const { position, normal, color } = g.morphAttributes, a = g.attributes, relative = g.morphTargetsRelative, none = new Float32Array(0), count = (position ?? normal ?? color)?.length ?? 0, out = [], n = a.position.count;
   const delta = (target, size, base, missing) => {
-    if (target === undefined) return none; if (target.count < n) throw Error(`rustgen: morph hedefinin uzunluğu geometriden kısa (${target.count} < ${n})`); if (relative && target.itemSize === size) return numbers(target, size, n);
+    if (target === undefined) return none; if (target.count < n) throw Error(`rustgen: morph target is shorter than the geometry (${target.count} < ${n})`); if (relative && target.itemSize === size) return numbers(target, size, n);
     const d = new Float32Array(n * size), used = Math.min(size, target.itemSize); for (let i = 0; i < n; i++) for (let c = 0; c < used; c++) d[i * size + c] = target.getComponent(i, c) - (relative ? 0 : base === undefined || c >= base.itemSize ? missing : base.getComponent(i, c)); return d;
   };
   for (let i = 0; i < count; i++) out.push(delta(position?.[i], 3, a.position, 0), a.normal === undefined ? none : delta(normal?.[i], 3, a.normal, 0), delta(color?.[i], 4, a.color, 1)); return out;
@@ -84,8 +84,8 @@ const geometryKind = new class extends Kind {
   upload(h) {
     const g = h.owner; h.seen = null; if (g._data !== undefined && !this.changed(h)) { h.bridge.native.share_geometry(h.id, g._data); return; }
     h.seen = snapshot(g); const p = g.attributes.position; if (p === undefined) { h.bridge.native.clear_geometry(h.id); return; }
-    if (g.drawRange.start !== 0 || g.drawRange.count !== Infinity) warn('drawRange desteklenmiyor, geometrinin tamamı çizilir');
-    if (g.attributes.normal === undefined) warn('normal niteliği olmayan geometri yanlış aydınlanır; computeVertexNormals() çağır');
+    if (g.drawRange.start !== 0 || g.drawRange.count !== Infinity) warn('drawRange is not supported, the whole geometry is drawn');
+    if (g.attributes.normal === undefined) warn('a geometry without a normal attribute is lit incorrectly; call computeVertexNormals()');
     const [position, ...rest] = KEYS.map((k, i) => numbers(g.attributes[k], SIZE[i], p.count)), i = g.index;
     h.bridge.native.set_geometry(h.id, position, ...rest, i === null ? undefined : i.array instanceof Uint32Array ? i.array.subarray(0, i.count) : Uint32Array.from(i.array.subarray(0, i.count)), morphs(g));
   }
@@ -101,7 +101,7 @@ function format(t) {
 function ready(t) { const i = t.image; return i instanceof NativeImage || i !== null && i !== undefined && (i.width || i.videoWidth) > 0 && i.data !== null && i.complete !== false; }
 let canvas;
 function pixels(image) {
-  const data = image.data; if (data !== undefined) { if ((data instanceof Uint8Array || data instanceof Uint8ClampedArray) && data.length === image.width * image.height * 4) return data; throw Error('rustgen: DataTexture yalnız RGBA8 olabilir'); }
+  const data = image.data; if (data !== undefined) { if ((data instanceof Uint8Array || data instanceof Uint8ClampedArray) && data.length === image.width * image.height * 4) return data; throw Error('rustgen: DataTexture must be RGBA8'); }
   const w = image.videoWidth || image.width, h = image.videoHeight || image.height; canvas ??= new OffscreenCanvas(1, 1); canvas.width = w; canvas.height = h;
   const c = canvas.getContext('2d', { willReadFrequently: true }); c.drawImage(image, 0, 0, w, h); return c.getImageData(0, 0, w, h).data;
 }
@@ -127,8 +127,8 @@ function metalRough(h, inputs) {
   if (r === t || (t === null && m._metalness === 0)) { merge(h, null); return r; }   // metallik sıfırken B kanalının etkisi yoktur
   for (const x of [r, t]) if (x !== null) inputs.push(x); if (a === null && b === null) { merge(h, null); return null; }
   if (a !== null && b !== null) {
-    if (size(a.image).join() !== size(b.image).join()) { warn('roughnessMap ve metalnessMap farklı boyutta; metalnessMap yok sayılır'); b = null; }
-    else if (a.channel !== b.channel || !a.matrix.equals(b.matrix)) warn('roughnessMap ve metalnessMap aynı uv dönüşümünü kullanmalı; roughnessMap geçerli');
+    if (size(a.image).join() !== size(b.image).join()) { warn('roughnessMap and metalnessMap differ in size; metalnessMap is ignored'); b = null; }
+    else if (a.channel !== b.channel || !a.matrix.equals(b.matrix)) warn('roughnessMap and metalnessMap must share one uv transform; the one of roughnessMap is used');
   }
   const main = a ?? b, key = [a?.source, a?.source.version, b?.source, b?.source.version]; let merged = m._merged;
   if (merged === null || key.some((v, i) => v !== merged.key[i])) {
@@ -273,7 +273,7 @@ export class Bridge {
     for (const skins of this.skins.values()) for (const s of skins) {
       const { bones, boneInverses, _version } = s.skeleton; if (bones.length !== s.bones.length || bones.some((b, i) => b !== s.bones[i])) this.watch(s, bones); if (s.version === _version) continue; s.version = _version;
       const inverse = new Float32Array(bones.length * 16); bones.forEach((_, i) => { m4.copy(s.matrix); if (boneInverses[i]) m4.premultiply(boneInverses[i]); m4.toArray(inverse, i * 16); });
-      this.native.set_skin(s.id, Uint32Array.from(bones, b => b?._bridge === this ? b._id : (warn('iskeletin kemikleri sahnede değil; o kemikler birim matris sayılır'), NONE)), inverse);
+      this.native.set_skin(s.id, Uint32Array.from(bones, b => b?._bridge === this ? b._id : (warn('some bones of the skeleton are not in the scene; they are treated as identity matrices'), NONE)), inverse);
     }
     for (const m of list) if (m._bridge === this) this.native.set_mesh_skin(m._id, m._skin === null ? NONE : m._skin.id);   // iskelet önce kaydedilir
   }
@@ -293,7 +293,7 @@ export class Bridge {
     const t = u.texture, m = u.m; if (t.matrixAutoUpdate) t.updateMatrix(); const e = t.matrix.elements; let changed = false;
     if (t.version !== u.version || t.source !== u.source || t.source.version !== u.sv || format(t) !== u.format) {
       const old = u.home, replaced = u.source !== null && u.source !== t.source; u.version = t.version; u.source = t.source; u.sv = t.source.version; u.format = format(t); changed = true;
-      if (t.anisotropy > 1) warn('Texture.anisotropy desteklenmiyor'); if (t.channel > 1) warn('Texture.channel yalnız 0 ya da 1 olabilir');
+      if (t.anisotropy > 1) warn('Texture.anisotropy is not supported'); if (t.channel > 1) warn('Texture.channel can only be 0 or 1');
       if (u.wanted > 0) u.home = this.homeOf(u); if (old !== null) { if (replaced && old !== u.home) old.doomed = true; release(old); }   // eski kaynağa artık bu dokudan ulaşılamaz
     }
     if (e[0] !== m[0] || e[3] !== m[1] || e[6] !== m[2] || e[1] !== m[3] || e[4] !== m[4] || e[7] !== m[5] || t.channel !== u.channel) { m[0] = e[0]; m[1] = e[3]; m[2] = e[6]; m[3] = e[1]; m[4] = e[4]; m[5] = e[7]; u.channel = t.channel; changed = true; }
@@ -327,7 +327,7 @@ export class Bridge {
         a3.setFromMatrixPosition(l.matrixWorld); if (l.isPointLight) { f[k + 4] = a3.x; f[k + 5] = a3.y; f[k + 6] = a3.z; f[k + 7] = l.distance; f[k + 8] = l.decay; }
         else { b3.setFromMatrixPosition(l.target.matrixWorld); b3.subVectors(a3, b3); if (b3.lengthSq() === 0) b3.z = 1; b3.normalize(); f[k + 4] = b3.x; f[k + 5] = b3.y; f[k + 6] = b3.z; }
         if (shadows && l.castShadow) {
-          const h = l.shadow, v = h.camera; u[k + 9] = 1; u[k + 10] = h.mapSize.x; if (h.mapSize.x !== h.mapSize.y) warn('shadow.mapSize kare olmalı; genişliği kullanılır');
+          const h = l.shadow, v = h.camera; u[k + 9] = 1; u[k + 10] = h.mapSize.x; if (h.mapSize.x !== h.mapSize.y) warn('shadow.mapSize must be square; the width is used');
           f[k + 11] = h.bias; f[k + 12] = h.normalBias; f[k + 13] = h.radius; f[k + 14] = h.intensity; f[k + 15] = v.near; f[k + 16] = v.far;
           if (l.isDirectionalLight) {   // simetrik olmayan kutu, kamerayı yana kaydırmakla aynıdır
             const x = (v.left + v.right) / 2, y = (v.top + v.bottom) / 2; if (x !== 0 || y !== 0) { yAxis.set(0, 1, 0); xAxis.crossVectors(yAxis, b3); if (xAxis.lengthSq() === 0) xAxis.set(1, 0, 0); xAxis.normalize(); yAxis.crossVectors(b3, xAxis); a3.addScaledVector(xAxis, x).addScaledVector(yAxis, y); }
@@ -342,7 +342,7 @@ export class Bridge {
   map(texture) {
     if (!ready(texture)) return -1; const known = this.maps.get(texture), i = texture.image; if (known?.version === texture.version) return known.id; let id = -1;
     try {
-      const { data } = i; if (data instanceof Float32Array) throw Error('rustgen: ortam haritası RGBA half float ya da RGBA8 olmalı');
+      const { data } = i; if (data instanceof Float32Array) throw Error('rustgen: an environment map must be RGBA half float or RGBA8');
       id = data instanceof Uint16Array ? this.native.add_environment(i.width, i.height, data, !texture.flipY) : this.native.add_environment_rgba(...size(i), pixels(i), texture.colorSpace === C.SRGBColorSpace, !texture.flipY);
     } catch (e) { this.errors.push(e); }
     this.maps.set(texture, { version: texture.version, id }); return id;
@@ -350,7 +350,7 @@ export class Bridge {
   syncEnvironment() {
     const s = this.scene, b = s.background, n = this.native, turn = e => q4.setFromEuler(e);
     if (b?.isColor) n.set_background(b.r, b.g, b.b); else n.set_background(0, 0, 0);
-    const sky = b?.isTexture ? b.mapping === C.EquirectangularReflectionMapping ? this.map(b) : (warn('scene.background dokusu EquirectangularReflectionMapping olmalı'), -1) : -1, light = s.environment ? this.map(s.environment) : -1; if (!s.isScene) return;
+    const sky = b?.isTexture ? b.mapping === C.EquirectangularReflectionMapping ? this.map(b) : (warn('a scene.background texture must use EquirectangularReflectionMapping'), -1) : -1, light = s.environment ? this.map(s.environment) : -1; if (!s.isScene) return;
     turn(s.backgroundRotation); n.set_backdrop(sky, s.backgroundIntensity, q4.x, q4.y, q4.z, q4.w, s.backgroundBlurriness);
     turn(s.environmentRotation); n.set_environment(light, s.environmentIntensity, q4.x, q4.y, q4.z, q4.w);
   }

@@ -34,7 +34,7 @@ while (names.length) {
   if (!ownTypes[f]) for (const [, dep] of text.matchAll(/(?:from|import\()\s*["'](\.[^"']+)\.js["']/g)) names.push(path.join(path.dirname(f), dep));
 }
 fs.copyFileSync(path.join(types, 'LICENSE'), path.join(out, 'LICENSE-types'));
-fs.writeFileSync(path.join(here, 'index.d.ts'), fs.readFileSync(path.join(here, 'index.js'), 'utf8').replace(/^\/\/.*\n/, "// index.js'ten üretildi (vendor.mjs).\n").replace(/REVISION = '\d+'/, 'REVISION: string'));
+fs.writeFileSync(path.join(here, 'index.d.ts'), fs.readFileSync(path.join(here, 'index.js'), 'utf8').replace(/^\/\/.*\n/, "// Generated from index.js (vendor.mjs).\n").replace(/REVISION = '\d+'/, 'REVISION: string'));
 
 fs.copyFileSync(path.join(three, 'LICENSE'), path.join(out, 'LICENSE'));
 const { version } = JSON.parse(fs.readFileSync(path.join(three, 'package.json'), 'utf8')); fs.writeFileSync(path.join(out, 'VERSION'), version + '\n');

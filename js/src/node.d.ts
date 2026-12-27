@@ -1,4 +1,4 @@
-// Object3D. Üyeler ve anlamları three.js'inki; @deprecated işaretliler okunur ve yazılır ama çizime etkisi yoktur.
+// Object3D. The members and their meaning are three.js's; those marked @deprecated can be read and written but do not affect drawing.
 import { AnimationClip } from '../three/animation/AnimationClip.js';
 import { EventDispatcher } from '../three/core/EventDispatcher.js';
 import { Layers } from '../three/core/Layers.js';
@@ -24,16 +24,16 @@ export class Object3D<TEventMap extends Object3DEventMap = Object3DEventMap> ext
   name: string;
   readonly type: string;
   parent: Object3D | null;
-  /** Yalnız `add`, `remove`, `attach` ve `clear` ile değiştir. */
+  /** Change it only with `add`, `remove`, `attach` and `clear`. */
   readonly children: Object3D[];
   up: Vector3;
   readonly position: Vector3;
   readonly rotation: Euler;
   readonly quaternion: Quaternion;
   readonly scale: Vector3;
-  /** Yerel matris; okununca günceldir. */
+  /** Local matrix; up to date whenever it is read. */
   readonly matrix: Matrix4;
-  /** Her okumada günceldir; önce `updateMatrixWorld` gerekmez. */
+  /** Up to date on every read; no `updateMatrixWorld` needed first. */
   readonly matrixWorld: Matrix4;
   matrixAutoUpdate: boolean;
   matrixWorldNeedsUpdate: boolean;
@@ -44,17 +44,17 @@ export class Object3D<TEventMap extends Object3DEventMap = Object3DEventMap> ext
   frustumCulled: boolean;
   animations: AnimationClip[];
   userData: Record<string, any>;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   renderOrder: number;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   pivot: Vector3 | null;
-  /** @deprecated rustgen çağırmaz. */
+  /** @deprecated rustgen does not call it. */
   onBeforeRender: ((...args: any[]) => void) | undefined;
-  /** @deprecated rustgen çağırmaz. */
+  /** @deprecated rustgen does not call it. */
   onAfterRender: ((...args: any[]) => void) | undefined;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   customDepthMaterial: unknown;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   customDistanceMaterial: unknown;
 
   static DEFAULT_UP: Vector3;
@@ -79,7 +79,7 @@ export class Object3D<TEventMap extends Object3DEventMap = Object3DEventMap> ext
   lookAt(vector: Vector3): void;
   lookAt(x: number, y: number, z: number): void;
   add(...object: Object3D[]): this;
-  /** Çok nesneyi tek çağrıda sil; tek tek silmek büyük listede pahalıdır. */
+  /** Remove many objects in one call; removing them one by one is expensive in a large list. */
   remove(...object: Object3D[]): this;
   removeFromParent(): this;
   clear(): this;

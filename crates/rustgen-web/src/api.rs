@@ -385,7 +385,7 @@ impl NativeScene {
             .get(id as usize)
             .copied()
             .flatten()
-            .ok_or_else(|| JsError::new("geçersiz düğüm"))
+            .ok_or_else(|| JsError::new("invalid node"))
     }
     /// Numarayı JS verir. Hatalı bir kaynak sırayı atlatabilir; arası boş doldurulur.
     fn put_texture(&mut self, id: u32, texture: Texture) {
@@ -565,7 +565,7 @@ impl NativeScene {
         .iter()
         .any(|&(v, size)| short(v, size))
         {
-            return Err(JsError::new("geometri niteliklerinin uzunluğu farklı"));
+            return Err(JsError::new("geometry attributes differ in length"));
         }
         fn at<const N: usize>(values: &Option<Vec<f32>>, i: usize, missing: [f32; N]) -> [f32; N] {
             values
@@ -587,11 +587,11 @@ impl NativeScene {
         let mut indices = index.unwrap_or_else(|| (0..count).collect());
         indices.truncate(indices.len() / 3 * 3);
         if indices.iter().any(|&i| i >= count) {
-            return Err(JsError::new("indeks köşe sayısını aşıyor"));
+            return Err(JsError::new("index exceeds the vertex count"));
         }
         let joint = |j: &f32| (0.0..=65535.0).contains(j);
         if joints.as_ref().is_some_and(|v| !v.iter().all(joint)) {
-            return Err(JsError::new("kemik sırası 0 ile 65535 arasında olmalı"));
+            return Err(JsError::new("bone index must be between 0 and 65535"));
         }
         let mut geometry = Geometry::new(vertices, indices);
         if uv1.is_some() || color.is_some() || tangent.is_some() {
@@ -626,7 +626,7 @@ impl NativeScene {
             .iter()
             .all(|t| fits(t.position.len()) && fits(t.normal.len()) && fits(t.color.len()))
         {
-            return Err(JsError::new("morph hedeflerinin uzunluğu farklı"));
+            return Err(JsError::new("morph targets differ in length"));
         }
         geometry.set_morph(&targets);
         self.put_geometry(id, Arc::new(geometry));
@@ -638,7 +638,7 @@ impl NativeScene {
         let mut rest = &stage[..words];
         while let [id, count, tail @ ..] = rest {
             let Some((values, next)) = tail.split_at_checked(*count as usize) else {
-                return Err(JsError::new("ağırlık kaydı bozuk"));
+                return Err(JsError::new("broken weight record"));
             };
             self.scene
                 .set_morph_weights(self.node(*id)?, 0, bytemuck::cast_slice(values))
@@ -690,7 +690,7 @@ impl NativeScene {
         format: u32,
     ) -> Result<(), JsError> {
         if rgba.is_empty() || rgba.len() as u64 != u64::from(width) * u64::from(height) * 4 {
-            return Err(JsError::new("dokunun boyutu ile verisi uyuşmuyor"));
+            return Err(JsError::new("the texture's size does not match its data"));
         }
         self.put_texture(id, texture(width, height, rgba.into(), format));
         Ok(())
@@ -752,7 +752,7 @@ impl NativeScene {
     ) -> Result<u32, JsError> {
         if texels.is_empty() || texels.len() as u64 != u64::from(width) * u64::from(height) {
             return Err(JsError::new(
-                "ortam haritasının boyutu ile verisi uyuşmuyor",
+                "the environment map's size does not match its data",
             ));
         }
         let texels = if up {
@@ -875,7 +875,7 @@ impl NativeClip {
                 values: values[i].to_vec().into(),
             });
         }
-        let clip = Clip::new(&tracks).map_err(|e| JsError::new(&format!("klip: {e:?}")))?;
+        let clip = Clip::new(&tracks).map_err(|e| JsError::new(&format!("clip: {e:?}")))?;
         Ok(Self(Arc::new(clip)))
     }
 }
@@ -1015,7 +1015,7 @@ impl NativeRenderer {
         exposure: f32,
     ) -> Result<(), JsError> {
         self.gpu.renderer.tone_mapping =
-            ToneMapping::from_three(tone).ok_or_else(|| JsError::new("bilinmeyen toneMapping"))?;
+            ToneMapping::from_three(tone).ok_or_else(|| JsError::new("unknown toneMapping"))?;
         self.gpu.renderer.exposure = exposure;
         let column = |i: usize| Vec3::from_slice(&camera[4 + i * 4..]);
         let position = column(3);

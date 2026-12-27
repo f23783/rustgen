@@ -16,7 +16,7 @@ pub(super) fn views<'a>(
             buffers[v.buffer().index()]
                 .get(v.offset()..)
                 .and_then(|b| b.get(..v.length()))
-                .ok_or_else(|| invalid("bufferView tampon dışında"))
+                .ok_or_else(|| invalid("bufferView outside the buffer"))
         })
         .collect()
 }
@@ -37,7 +37,7 @@ fn rows(
         .filter(|_| stride >= size);
     let data = end
         .and_then(|len| bytes.get(offset..)?.get(..len))
-        .ok_or_else(|| invalid("Erişimci bufferView dışında"))?;
+        .ok_or_else(|| invalid("accessor outside the bufferView"))?;
     Ok(data.chunks(stride))
 }
 
@@ -57,7 +57,7 @@ fn visit(
 ) -> Result<(), Error> {
     let size = a.size();
     if a.count() == 0 || a.count() > u32::MAX as usize {
-        return Err(invalid("Erişimci sayısı"));
+        return Err(invalid("accessor count"));
     }
     if let Some(v) = a.view() {
         let base = rows(
@@ -73,11 +73,11 @@ fn visit(
             }
         }
     } else if a.offset() != 0 || a.count() > 1 << 20 {
-        return Err(invalid("Tabansız erişimci boyutu veya konumu"));
+        return Err(invalid("size or offset of an accessor without a base"));
     }
     if let Some(s) = a.sparse() {
         if s.count() > a.count() {
-            return Err(invalid("Sparse sayısı"));
+            return Err(invalid("sparse count"));
         }
         let idx = s.indices();
         let val = s.values();
@@ -100,7 +100,7 @@ fn visit(
         for (key, row) in keys.zip(values) {
             let i = unsigned(key) as usize;
             if i >= a.count() || last.is_some_and(|prev| i <= prev) {
-                return Err(invalid("Sparse dizini"));
+                return Err(invalid("sparse index"));
             }
             last = Some(i);
             if !check_only {
@@ -118,12 +118,12 @@ pub(super) fn floats(
     dims: Dimensions,
 ) -> Result<Vec<f32>, Error> {
     if a.dimensions() != dims || a.data_type() == DataType::U32 {
-        return Err(invalid("Erişimci türü"));
+        return Err(invalid("accessor type"));
     }
     let (ty, n) = (a.data_type(), dims.multiplicity());
     // Matris sütunları 4 bayta hizalıdır; yalnız f32 matris (ters bağlama) desteklenir.
     if dims == Dimensions::Mat4 && ty != DataType::F32 {
-        return Err(invalid("Matris türü"));
+        return Err(invalid("matrix type"));
     }
     let mut out = vec![0.0; a.count() * n];
     let write = |i: usize, row: &[u8]| {
@@ -133,7 +133,7 @@ pub(super) fn floats(
         {
             *x = component(bytes, ty, a.normalized());
             if !x.is_finite() {
-                return Err(invalid("Sonlu olmayan sayı"));
+                return Err(invalid("non-finite number"));
             }
         }
         Ok(())
@@ -186,14 +186,14 @@ pub(super) fn build(
     use Semantic::*;
     let count = p
         .get(&Positions)
-        .ok_or_else(|| invalid("POSITION eksik"))?
+        .ok_or_else(|| invalid("POSITION is missing"))?
         .count();
     let features = Attributes::of(p);
     let extended = features.color || features.tangent || p.get(&TexCoords(1)).is_some();
     let skinned = p.get(&Joints(0)).is_some() && p.get(&Weights(0)).is_some();
     let n = p.indices().map_or(count, |a| a.count());
     if n < 3 || (p.mode() == Mode::Triangles && !n.is_multiple_of(3)) {
-        return Err(invalid("Üçgen indeks sayısı"));
+        return Err(invalid("triangle index count"));
     }
     let vertex_bytes = size_of::<Vertex>()
         + if extended { size_of::<VertexExt>() } else { 0 }
@@ -207,7 +207,7 @@ pub(super) fn build(
             let each = count.checked_mul(size_of::<[[f32; 3]; 2]>())?;
             left.checked_sub(each.checked_mul(p.morph_targets().len())?)
         })
-        .ok_or_else(|| invalid("Geometri bellek sınırı"))?;
+        .ok_or_else(|| invalid("geometry memory limit"))?;
     let mut vertices = vec![
         Vertex {
             position: [0.; 3],
@@ -233,7 +233,7 @@ pub(super) fn build(
             _ => continue,
         };
         if a.count() != count || a.dimensions() != dims {
-            return Err(invalid("Köşe niteliği boyutu"));
+            return Err(invalid("vertex attribute size"));
         }
         if semantic == Colors(0) && a.view().is_none() {
             for v in &mut ext {
@@ -242,7 +242,7 @@ pub(super) fn build(
         }
         let ty = a.data_type();
         if semantic == Joints(0) && !matches!(ty, DataType::U8 | DataType::U16) {
-            return Err(invalid("JOINTS_0 türü"));
+            return Err(invalid("JOINTS_0 type"));
         }
         visit(
             &a,
@@ -267,7 +267,7 @@ pub(super) fn build(
                 for (x, bytes) in dest.iter_mut().zip(row.chunks_exact(ty.size())) {
                     *x = component(bytes, ty, a.normalized());
                     if !x.is_finite() {
-                        return Err(invalid("Sonlu olmayan köşe"));
+                        return Err(invalid("non-finite vertex"));
                     }
                 }
                 Ok(())
@@ -280,7 +280,7 @@ pub(super) fn build(
             || a.normalized()
             || !matches!(a.data_type(), DataType::U8 | DataType::U16 | DataType::U32)
         {
-            return Err(invalid("İndeks türü"));
+            return Err(invalid("index type"));
         }
         let mut data = vec![0; n];
         visit(
@@ -293,7 +293,7 @@ pub(super) fn build(
             false,
         )?;
         if data.iter().any(|&i| i as usize >= count) {
-            return Err(invalid("İndeks köşe dışında"));
+            return Err(invalid("index beyond the vertices"));
         }
         data
     } else {
@@ -337,7 +337,7 @@ fn morph_targets(
     let read = |a: Option<Accessor<'_>>| {
         let Some(a) = a else { return Ok(Vec::new()) };
         if a.count() != count {
-            return Err(invalid("Morph hedefi boyutu"));
+            return Err(invalid("morph target size"));
         }
         let values = floats(&a, views, Dimensions::Vec3)?;
         Ok(values.as_chunks::<3>().0.to_vec())

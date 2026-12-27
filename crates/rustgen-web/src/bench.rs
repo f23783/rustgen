@@ -130,14 +130,14 @@ impl Stage {
             });
         }
         for &id in ids {
-            self.scene.set_shadow(id, true, true).expect("canlı düğüm");
+            self.scene.set_shadow(id, true, true).expect("live node");
         }
     }
 
     /// `mode`: three.js ton eşleme sabiti.
     fn tone(&mut self, mode: u32, exposure: f32) -> Result<(), JsError> {
         self.gpu.renderer.tone_mapping =
-            ToneMapping::from_three(mode).ok_or_else(|| JsError::new("bilinmeyen ton eşleme"))?;
+            ToneMapping::from_three(mode).ok_or_else(|| JsError::new("unknown tone mapping"))?;
         self.gpu.renderer.exposure = exposure;
         Ok(())
     }

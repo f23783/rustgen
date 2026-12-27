@@ -5,13 +5,13 @@ import { Vector2 } from '../three/math/Vector2.js';
 
 export interface WebGPURendererParameters {
   canvas?: HTMLCanvasElement;
-  /** Henüz yok; `true` konsola uyarı düşürür. */
+  /** Not there yet; `true` logs a warning to the console. */
   antialias?: boolean;
-  /** Yok sayılır: her zaman yüksek başarımlı GPU istenir. */
+  /** Ignored: the high-performance GPU is always requested. */
   powerPreference?: 'low-power' | 'high-performance';
 }
 
-/** WebGPU gerekir. `render`'dan önce `await renderer.init()` çağır; `setAnimationLoop` ve `renderAsync` bunu kendi yapar. */
+/** Needs WebGPU. Call `await renderer.init()` before `render`; `setAnimationLoop` and `renderAsync` do it by themselves. */
 export class WebGPURenderer {
   constructor(parameters?: WebGPURendererParameters);
   readonly isWebGPURenderer: true;
@@ -23,17 +23,17 @@ export class WebGPURenderer {
   readonly info: {
     readonly render: {
       readonly frame: number;
-      /** Son karenin çizim komutu sayısı. */
+      /** Number of draw commands in the last frame. */
       readonly calls: number;
       readonly shadowCalls: number;
-      /** Son karede GPU'ya giden bayt. */
+      /** Bytes sent to the GPU in the last frame. */
       readonly uploadedBytes: number;
     };
   };
   readonly initialized: boolean;
-  /** @deprecated rustgen'de etkisi yok. */
+  /** @deprecated Has no effect in rustgen. */
   autoClear: boolean;
-  /** @deprecated Çıktı her zaman sRGB'dir. */
+  /** @deprecated The output is always sRGB. */
   outputColorSpace: ColorSpace;
   init(): Promise<this>;
   setSize(width: number, height: number, updateStyle?: boolean): void;
@@ -41,12 +41,12 @@ export class WebGPURenderer {
   getPixelRatio(): number;
   getSize(target?: Vector2): Vector2;
   getDrawingBufferSize(target?: Vector2): Vector2;
-  /** `scene`: ebeveyni olmayan herhangi bir nesne. */
+  /** `scene`: any object without a parent. */
   render(scene: Object3D, camera: PerspectiveCamera): void;
   renderAsync(scene: Object3D, camera: PerspectiveCamera): Promise<void>;
-  /** `null` durdurur. */
+  /** `null` stops it. */
   setAnimationLoop(callback: ((time: DOMHighResTimeStamp) => void) | null): Promise<void>;
-  /** Görünen mesh sayısını GPU'dan okur; yavaştır, hata ayıklamak için. */
+  /** Reads the number of visible meshes back from the GPU; slow, for debugging. */
   readVisibleCount(): Promise<number>;
   dispose(): void;
 }

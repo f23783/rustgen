@@ -15,13 +15,13 @@ impl Reader<'_> {
     fn read(&mut self, index: &Value, dims: Dimensions) -> Result<Arc<[f32]>, Error> {
         let index = index
             .as_u64()
-            .ok_or_else(|| invalid("Animasyon erişimcisi"))? as usize;
+            .ok_or_else(|| invalid("animation accessor"))? as usize;
         let key = (index, dims.multiplicity());
         if let Some(v) = self.cache.get(&key) {
             return Ok(v.clone());
         }
         let a = self.model.accessors().nth(index);
-        let a = a.ok_or_else(|| invalid("Animasyon erişimcisi"))?;
+        let a = a.ok_or_else(|| invalid("animation accessor"))?;
         let v: Arc<[f32]> = geometry::floats(&a, self.views, dims)?.into();
         self.cache.insert(key, v.clone());
         Ok(v)
@@ -37,7 +37,7 @@ pub(super) fn read(
     let list = |v: &Value| match v {
         Value::Null => Ok(Vec::new()),
         Value::Array(v) => Ok(v.clone()),
-        _ => Err(invalid("Animasyon listesi")),
+        _ => Err(invalid("animation list")),
     };
     let mut reader = Reader {
         model,
@@ -53,7 +53,7 @@ pub(super) fn read(
         for channel in list(&animation["channels"])? {
             let target = &channel["target"];
             if !target.is_object() {
-                return Err(invalid("Animasyon hedefi"));
+                return Err(invalid("animation target"));
             }
             let (kind, dims) = match target["path"].as_str() {
                 Some("translation") => (Channel::Position, Dimensions::Vec3),
@@ -62,7 +62,7 @@ pub(super) fn read(
                 Some("weights") => (Channel::Weights(0), Dimensions::Scalar),
                 other => {
                     let path = other.unwrap_or("?");
-                    warnings.push(format!("Animasyon hedefi atlandı: {path}"));
+                    warnings.push(format!("animation target skipped: {path}"));
                     continue;
                 }
             };
@@ -71,21 +71,21 @@ pub(super) fn read(
                 continue;
             }
             let node = target["node"].as_u64();
-            let node = node.ok_or_else(|| invalid("Animasyon düğümü"))?;
+            let node = node.ok_or_else(|| invalid("animation node"))?;
             if node >= model.nodes().len() as u64 {
-                return Err(invalid("Animasyon düğümü"));
+                return Err(invalid("animation node"));
             }
             let sampler = channel["sampler"]
                 .as_u64()
                 .and_then(|i| samplers.get(i as usize));
-            let sampler = sampler.ok_or_else(|| invalid("Animasyon örnekleyicisi"))?;
+            let sampler = sampler.ok_or_else(|| invalid("animation sampler"))?;
             let interpolation = match &sampler["interpolation"] {
                 Value::Null => Interpolation::Linear,
                 v => match v.as_str() {
                     Some("LINEAR") => Interpolation::Linear,
                     Some("STEP") => Interpolation::Step,
                     Some("CUBICSPLINE") => Interpolation::CubicSpline,
-                    _ => return Err(invalid(format!("Ara değer türü {v}"))),
+                    _ => return Err(invalid(format!("interpolation type {v}"))),
                 },
             };
             let times = reader.read(&sampler["input"], Dimensions::Scalar)?;
@@ -96,18 +96,18 @@ pub(super) fn read(
                 let parts = mesh.iter().flat_map(|m| m.primitives());
                 size = parts.map(|p| p.morph_targets().len()).max().unwrap_or(0);
                 if size == 0 {
-                    warnings.push("Morph hedefi olmayan düğümün ağırlık izi atlandı".into());
+                    warnings.push("weight track of a node without morph targets skipped".into());
                     continue;
                 }
                 let cubic = interpolation == Interpolation::CubicSpline;
                 if values.len() != times.len() * size * if cubic { 3 } else { 1 } {
-                    return Err(invalid("Ağırlık izinin hedef sayısı"));
+                    return Err(invalid("target count of the weight track"));
                 }
             }
             budget = (values.len() / size)
                 .checked_mul(size.div_ceil(4) * 16)
                 .and_then(|bytes| budget.checked_sub(bytes))
-                .ok_or_else(|| invalid("Animasyon bellek sınırı"))?;
+                .ok_or_else(|| invalid("animation memory limit"))?;
             tracks.push(Track {
                 target: node as u32,
                 channel: kind,
@@ -118,7 +118,7 @@ pub(super) fn read(
         }
         // Uzunluk ve sıra hatalarını yüklerken bildir.
         rustgen_core::animation::Clip::new(&tracks)
-            .map_err(|e| invalid(format!("Animasyon kanalı: {e:?}")))?;
+            .map_err(|e| invalid(format!("animation channel: {e:?}")))?;
         out.push(Animation {
             name: animation["name"].as_str().map(str::to_owned),
             tracks,

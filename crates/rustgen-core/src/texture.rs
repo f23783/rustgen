@@ -51,11 +51,11 @@ impl Texture {
     /// Panik: boyut sıfırsa ya da `rgba` uzunluğu tutmuyorsa.
     pub fn new(width: u32, height: u32, rgba: impl Into<Arc<[u8]>>, srgb: bool) -> Self {
         let rgba = rgba.into();
-        assert!(width > 0 && height > 0, "boş doku");
+        assert!(width > 0 && height > 0, "empty texture");
         assert_eq!(
             rgba.len(),
             width as usize * height as usize * 4,
-            "rgba uzunluğu"
+            "rgba length"
         );
         Self {
             width,

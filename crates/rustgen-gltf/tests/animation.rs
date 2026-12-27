@@ -11,5 +11,5 @@ fn unknown_animation_targets_do_not_reject_the_model() {
     let mut scene = Scene::new();
     let loaded = document.instantiate(&mut scene, Vec::new()).unwrap();
     assert_eq!(scene.len(), 2);
-    assert!(loaded.warnings.iter().any(|w| w.contains("Animasyon")));
+    assert!(loaded.warnings.iter().any(|w| w.contains("animation")));
 }

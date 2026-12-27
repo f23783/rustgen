@@ -383,9 +383,9 @@ fn extensions_and_warnings() {
     assert!(r.cameras.is_empty());
     for keyword in [
         "vendor_new",
-        "morph renk",
+        "morph colour",
         "pointer",
-        "ortografik",
+        "orthographic",
         "points",
         "lines",
     ] {
@@ -873,7 +873,7 @@ fn expanded_weights_are_bounded() {
     m["nodes"] = json!(vec![json!({"mesh":0}); 3000]);
     m["scenes"] = json!([{"nodes":(0..3000).collect::<Vec<_>>()}]);
     let error = load(&glb(&m, &data), &mut Scene::new()).unwrap_err();
-    assert!(format!("{error:?}").contains("ağırlığı"), "{error:?}");
+    assert!(format!("{error:?}").contains("weight"), "{error:?}");
 
     let (mut m, mut data) = (good, data);
     let keys = 1 << 20;
@@ -892,5 +892,5 @@ fn expanded_weights_are_bounded() {
     let channel = m["animations"][0]["channels"][0].clone();
     m["animations"][0]["channels"] = json!(vec![channel; 6]);
     let error = parse(&glb(&m, &data)).err().unwrap();
-    assert!(format!("{error:?}").contains("bellek"), "{error:?}");
+    assert!(format!("{error:?}").contains("memory"), "{error:?}");
 }

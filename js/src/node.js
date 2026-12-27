@@ -42,7 +42,7 @@ like(NodeVector, Vector3);
 
 // three.js'in Euler ve Quaternion'u kendi `_x` alanlarını okuyup sonunda _onChangeCallback çağırır. Burada alanlar parçayı gösterir;
 // yazılan taraf esastır, öteki okunana kadar hesaplanmaz.
-function order(name) { const i = ORDERS.indexOf(name); if (i < 0) throw Error('bilinmeyen Euler sırası: ' + name); return i; }
+function order(name) { const i = ORDERS.indexOf(name); if (i < 0) throw Error('unknown Euler order: ' + name); return i; }
 class NodeEuler {
   constructor(node) { this._n = node; }
   _at(i) { const n = this._n; if ((n._state & DRIVEN) !== 0) n._pull(); if ((n._state & (ANGLES | STALE)) === STALE) n._syncEuler(); return n._a[n._o + EULER + i]; }
@@ -170,8 +170,8 @@ export class Object3D extends EventDispatcher {
 
   add(object) {
     if (arguments.length > 1) { for (const o of arguments) this.add(o); return this; }
-    if (!object?.isObject3D) { console.error('rustgen: add() bir Object3D bekler', object); return this; }
-    for (let p = this; p !== null; p = p.parent) if (p === object) { console.error('rustgen: nesne kendi altına eklenemez', object); return this; }
+    if (!object?.isObject3D) { console.error('rustgen: add() expects an Object3D', object); return this; }
+    for (let p = this; p !== null; p = p.parent) if (p === object) { console.error('rustgen: an object cannot be added below itself', object); return this; }
     if (object.parent !== null) object.parent.remove(object); if (object._bridge?.scene === object) object._bridge.retire();   // önce kendi başına çizilmiş kök
     object.parent = this; this.children.push(object); this._moved(object);
     object.dispatchEvent(added); childadded.child = object; this.dispatchEvent(childadded); childadded.child = null;

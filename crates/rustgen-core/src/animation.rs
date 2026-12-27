@@ -328,7 +328,7 @@ impl Mixer {
     }
     /// `bindings`: klip kanalı başına bağ sırası; `u32::MAX` o kanalı atlar. Panik: uzunluk tutmuyorsa.
     pub fn add_action(&mut self, clip: Arc<Clip>, bindings: Vec<u32>) -> ActionId {
-        assert_eq!(clip.channels.len(), bindings.len(), "kanal sayısı");
+        assert_eq!(clip.channels.len(), bindings.len(), "number of channels");
         let action = Some(Action {
             cursors: vec![0; clip.groups.len()],
             clip,
@@ -414,7 +414,7 @@ impl Mixer {
                     Channel::Scale => scene.transform_mut(id).scale = v.xyz(),
                     Channel::Weights(k) => scene
                         .set_morph_weights(id, k as usize * 4, &v.to_array())
-                        .expect("geçersiz düğüm"),
+                        .expect("invalid node"),
                 }
             }
         }

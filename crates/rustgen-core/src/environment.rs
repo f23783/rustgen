@@ -18,11 +18,11 @@ impl EnvironmentMap {
     /// Panik: boyut sıfırsa ya da uzunluk tutmuyorsa.
     pub fn new(width: u32, height: u32, texels: impl Into<Arc<[[u16; 4]]>>) -> Self {
         let texels = texels.into();
-        assert!(width > 0 && height > 0, "boş ortam haritası");
+        assert!(width > 0 && height > 0, "empty environment map");
         assert_eq!(
             texels.len(),
             width as usize * height as usize,
-            "ortam haritası uzunluğu"
+            "environment map length"
         );
         Self {
             width,
@@ -55,7 +55,7 @@ impl EnvironmentMap {
 impl EnvironmentMap {
     /// Kenarları `k` kat küçültür; her piksel kendi `k`×`k` bloğunun ortalamasıdır. O(piksel).
     pub fn shrink(&self, k: u32) -> Self {
-        assert!(k > 0, "sıfır kat");
+        assert!(k > 0, "zero factor");
         let (w, h) = (self.width.div_ceil(k), self.height.div_ceil(k));
         let mut texels = Vec::with_capacity(w as usize * h as usize);
         let mut sums = vec![([0f32; 4], 0f32); w as usize];

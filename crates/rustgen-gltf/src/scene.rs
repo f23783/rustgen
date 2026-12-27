@@ -16,7 +16,7 @@ fn local(node: &gltf::Node<'_>) -> Result<Transform, Error> {
         gltf::scene::Transform::Matrix { matrix } => {
             let m = Affine3A::from_mat4(Mat4::from_cols_array_2d(&matrix));
             if !m.is_finite() || m.matrix3.determinant() == 0. {
-                return Err(invalid("Ayrıştırılamayan düğüm matrisi"));
+                return Err(invalid("node matrix cannot be decomposed"));
             }
             m.to_scale_rotation_translation()
         }
@@ -32,7 +32,7 @@ fn local(node: &gltf::Node<'_>) -> Result<Transform, Error> {
     };
     let rotation = rotation.normalize();
     if !position.is_finite() || !scale.is_finite() || !rotation.is_normalized() {
-        return Err(invalid("Düğüm dönüşümü"));
+        return Err(invalid("node transform"));
     }
     Ok(Transform {
         position,
@@ -70,7 +70,7 @@ impl Objects {
         if let Some(camera) = node.camera() {
             match camera.projection() {
                 Projection::Orthographic(_) => {
-                    self.warnings.push("Ortografik kamera atlandı".into())
+                    self.warnings.push("orthographic camera skipped".into())
                 }
                 Projection::Perspective(p) => {
                     let mut camera = PerspectiveCamera::new(
@@ -112,7 +112,7 @@ impl Objects {
                     direction: z,
                     shadow: None,
                 }),
-                Kind::Spot { .. } => self.warnings.push("Spot ışık atlandı".into()),
+                Kind::Spot { .. } => self.warnings.push("spot light skipped".into()),
             }
         }
     }
@@ -139,7 +139,7 @@ pub(super) fn instantiate(
     images: Vec<DecodedImage>,
 ) -> Result<Loaded, Error> {
     if images.len() != doc.images.len() {
-        return Err(Error::Image("Görüntü sayısı".into()));
+        return Err(Error::Image("image count".into()));
     }
     let mut textures = Textures::new(scene.textures().len(), images)?;
     let model = &doc.model;
@@ -165,7 +165,7 @@ pub(super) fn instantiate(
     while let Some((node, parent, parent_world)) = stack.pop() {
         let index = node.index();
         if std::mem::replace(&mut seen[index], true) {
-            return Err(invalid("Döngü veya birden fazla ebeveyn"));
+            return Err(invalid("cycle or more than one parent"));
         }
         let local = local(&node)?;
         let world = parent_world
@@ -175,7 +175,7 @@ pub(super) fn instantiate(
                 local.position,
             );
         if !world.is_finite() {
-            return Err(invalid("Dünya matrisi"));
+            return Err(invalid("world matrix"));
         }
         objects.collect(&node, world);
         let start = stack.len();
@@ -205,7 +205,7 @@ pub(super) fn instantiate(
                 p.mode(),
                 Mode::Triangles | Mode::TriangleStrip | Mode::TriangleFan
             ) {
-                objects.warnings.push(format!("{:?} atlandı", p.mode()));
+                objects.warnings.push(format!("{:?} skipped", p.mode()));
                 continue;
             }
             let key = (
@@ -240,7 +240,7 @@ pub(super) fn instantiate(
         let mut counts = mesh.primitives().map(|p| p.morph_targets().len());
         let first = counts.next();
         if counts.any(|n| Some(n) != first) {
-            let w = "Mesh parçalarının morph hedef sayısı farklı";
+            let w = "mesh primitives have different numbers of morph targets";
             objects.warnings.push(w.into());
         }
         meshes.insert(mesh.index(), built);
@@ -251,7 +251,7 @@ pub(super) fn instantiate(
         let joints: Vec<_> = skin.joints().map(|n| n.index()).collect();
         let inverse_bind = match inverse_bind(&skin, &views)? {
             Some(m) if m.len() >= joints.len() => m,
-            Some(_) => return Err(invalid("inverseBindMatrices sayısı")),
+            Some(_) => return Err(invalid("inverseBindMatrices count")),
             None => vec![Affine3A::IDENTITY; joints.len()],
         };
         skins.push((joints, inverse_bind));
@@ -264,14 +264,14 @@ pub(super) fn instantiate(
         for &(g, _) in &meshes[&mesh].parts {
             let g: &rustgen_core::Geometry = &geometries[g.0 as usize - scene.geometries().len()];
             if g.skin.is_empty() {
-                let w = "JOINTS_0 ve WEIGHTS_0 eksik, iskelet uygulanmadı";
+                let w = "JOINTS_0 and WEIGHTS_0 are missing, the skeleton was not applied";
                 objects.warnings.push(w.into());
             }
             if g.skin
                 .iter()
                 .any(|v| v.joints.iter().any(|&j| usize::from(j) >= count))
             {
-                return Err(invalid("Kemik dizini"));
+                return Err(invalid("bone index"));
             }
         }
     }
@@ -288,13 +288,13 @@ pub(super) fn instantiate(
             .map_or(0, |m| m.parts.len());
         remaining = remaining
             .checked_sub(1 + children)
-            .ok_or_else(|| invalid("Düğüm sayısı"))?;
+            .ok_or_else(|| invalid("node count"))?;
         weights = n
             .weights
             .len()
             .checked_mul(1 + children)
             .and_then(|w| weights.checked_sub(w))
-            .ok_or_else(|| invalid("Morph ağırlığı sayısı"))?;
+            .ok_or_else(|| invalid("morph weight count"))?;
     }
 
     // Bundan sonra dosya okunmaz. Kaynakları planlandıkları sırada ekle.
@@ -329,14 +329,14 @@ pub(super) fn instantiate(
                 let weights = &n.weights[..n.weights.len().min(m.targets())];
                 morph_nodes.push((n.index, id));
                 let written = scene.set_morph_weights(id, 0, weights);
-                written.expect("canlı düğüm");
+                written.expect("live node");
             }
             // Kemikler sonra gelebilir; iskelet bütün düğümler eklenince doldurulur.
             if let Some(i) = n.skin
                 && !scene.geometries()[g.0 as usize].skin.is_empty()
             {
                 let skin = SkinId(first_skin + i as u32);
-                scene.set_mesh_skin(id, Some(skin)).expect("canlı düğüm");
+                scene.set_mesh_skin(id, Some(skin)).expect("live node");
             }
         };
         let id = if let Some(m) = mesh

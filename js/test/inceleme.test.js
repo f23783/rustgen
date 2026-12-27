@@ -9,7 +9,7 @@ const textures = b => b.native.counts()[3];
 const spy = b => { const out = [], real = b.native.set_texture; b.native.set_texture = function (...a) { out.push(a[3].slice()); return real.apply(this, a); }; return out; };
 
 test('1-2: bozuk dizi uzunluğu panik değil hata verir', () => {
-  const { s, sync } = start(), g = new T.BoxGeometry(); g.attributes.normal.array = new Float32Array(3); s.add(new T.Mesh(g)); assert.throws(sync, /uzunlu/); sync();
+  const { s, sync } = start(), g = new T.BoxGeometry(); g.attributes.normal.array = new Float32Array(3); s.add(new T.Mesh(g)); assert.throws(sync, /differ in length/); sync();
   for (const t of [new T.DataTexture(new Uint16Array(4), 2, 2, T.RGBAFormat, T.HalfFloatType), new T.DataTexture(new Uint8Array(1), 2, 2)]) { const e = start(); t.needsUpdate = true; e.s.environment = t; assert.throws(e.sync); e.s.add(mesh()); e.sync(); assert.equal(e.b.count, 1); }
 });
 test('3: geçersiz geometri atanırken reddedilir', () => { const m = mesh(); assert.throws(() => { m.geometry = null; }, TypeError); assert.throws(() => new T.Mesh({}), TypeError); assert.throws(() => { m.material = new T.Material(); }, TypeError); });

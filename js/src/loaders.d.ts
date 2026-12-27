@@ -1,4 +1,4 @@
-// Yükleyiciler rustgen'in kendisinindir; three/addons'takiler yerine bunları kullan.
+// These loaders are rustgen's own; use them instead of the ones in three/addons.
 import { Object3D } from './node.js';
 import { Group, PerspectiveCamera } from './objects.js';
 import { AnimationClip } from '../three/animation/AnimationClip.js';
@@ -22,20 +22,20 @@ export interface GLTF {
   animations: AnimationClip[];
   asset: { version?: string; minVersion?: string; generator?: string; copyright?: string; extensions?: any; extras?: any };
   parser: {
-    /** Dosyanın JSON'u. */
+    /** The file's JSON. */
     json: any;
-    /** Nesne → glTF düğümü. */
+    /** Object → glTF node. */
     associations: Map<Object3D, { nodes: number }>;
   };
   userData: Record<string, any>;
-  /** Yok sayılan her özellik için bir satır. */
+  /** One line for every ignored feature. */
   warnings: string[];
 }
 
-/** Draco, meshopt ve KTX2 desteklenmez. */
+/** Draco, meshopt and KTX2 are not supported. */
 export class GLTFLoader extends Loader<GLTF> {
   load(url: string, onLoad: (gltf: GLTF) => void, onProgress?: OnProgressCallback, onError?: OnErrorCallback): void;
-  /** `path`: dış tampon ve görüntülerin indirileceği klasör. */
+  /** `path`: the folder external buffers and images are fetched from. */
   parse(data: ArrayBuffer | string, path: string, onLoad: (gltf: GLTF) => void, onError?: OnErrorCallback): void;
   parseAsync(data: ArrayBuffer | string, path?: string): Promise<GLTF>;
 }

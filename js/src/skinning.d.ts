@@ -26,15 +26,15 @@ export class Skeleton {
   uuid: string;
   bones: Bone[];
   boneInverses: Matrix4[];
-  /** Yalnız `update()` çağrılınca dolar; çizim kemik matrislerini GPU'da hesaplar. */
+  /** Filled only when `update()` is called; drawing computes the bone matrices on the GPU. */
   boneMatrices: Float32Array | null;
-  /** @deprecated rustgen'de kullanılmaz. */
+  /** @deprecated Not used in rustgen. */
   previousBoneMatrices: Float32Array | null;
-  /** @deprecated rustgen'de kullanılmaz. */
+  /** @deprecated Not used in rustgen. */
   boneTexture: DataTexture | null;
-  /** @deprecated rustgen'de kullanılmaz. */
+  /** @deprecated Not used in rustgen. */
   previousBoneTexture: DataTexture | null;
-  /** @deprecated rustgen'de kullanılmaz. */
+  /** @deprecated Not used in rustgen. */
   computeBoneTexture(): this;
   init(): void;
   calculateInverses(): void;
@@ -52,7 +52,7 @@ export class SkinnedMesh<TGeometry extends BufferGeometry = BufferGeometry, TMat
   skeleton: Skeleton;
   bindMatrix: Matrix4;
   readonly bindMatrixInverse: Matrix4;
-  /** Yalnız `AttachedBindMode`. */
+  /** `AttachedBindMode` only. */
   get bindMode(): typeof AttachedBindMode;
   set bindMode(value: BindMode);
   boundingBox: Box3 | null;
@@ -66,7 +66,7 @@ export class SkinnedMesh<TGeometry extends BufferGeometry = BufferGeometry, TMat
   applyBoneTransform<TVector extends Vector3 | Vector4>(index: number, target: TVector): TVector;
 }
 
-/** @deprecated Desteklenmiyor: kurmak hata atar. */
+/** @deprecated Not supported: constructing it throws. */
 export class SkeletonHelper {
   constructor(object?: Object3D);
 }

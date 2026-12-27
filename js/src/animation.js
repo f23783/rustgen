@@ -138,7 +138,7 @@ export class AnimationAction extends ThreeAction {
   /** Hedefler ilk oynatmada aranır, three.js'teki gibi. */
   _resolve() {
     const { items, soft, native } = this._plan, find = finder(this.getRoot()), bound = []; const take = ({ track, path, channel, size }) => {
-      const node = find(path); if (!node?.isObject3D || (channel === WEIGHTS && !node.morphTargetInfluences?.length)) { warn(`animasyon izinin hedefi yok: ${track.name}`); return null; } const b = { node, slot: this._mixer._driver.bind(node, channel), channel }; bound.push(b); if (channel === WEIGHTS && size !== b.slot.array.length) warn(`morph izinin hedef sayısı mesh'inkinden farklı: ${track.name}`); return b;
+      const node = find(path); if (!node?.isObject3D || (channel === WEIGHTS && !node.morphTargetInfluences?.length)) { warn(`animation track has no target: ${track.name}`); return null; } const b = { node, slot: this._mixer._driver.bind(node, channel), channel }; bound.push(b); if (channel === WEIGHTS && size !== b.slot.array.length) warn(`morph track and mesh have different numbers of targets: ${track.name}`); return b;
     };
     // Ağırlık izi klipte dörderli kanallara bölünür; yuvaya sığmayan hedefler atlanır.
     const split = (slot, size) => Array.from({ length: Math.ceil(size / 4) }, (_, g) => slot !== undefined && g < slot.groups ? slot.first + g : NONE);

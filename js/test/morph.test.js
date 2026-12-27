@@ -106,7 +106,7 @@ test('5: dört hedefli kübik iz dördey sayılmaz', async () => {
 test('6: hedef sayısı tutmayan glTF', async () => {
   const { readFileSync } = await import('node:fs'), text = readFileSync(new URL('./yuz.gltf', import.meta.url), 'utf8'), load = async edit => { const j = JSON.parse(text); edit(j); return new R.GLTFLoader().parseAsync(JSON.stringify(j)); }, warn = console.warn; console.warn = () => {};
   try {
-    await assert.rejects(load(j => { j.accessors.find(a => a.type === 'SCALAR' && a.count === 6).count = 3; }), /hedef sayısı/); const uneven = await load(j => { j.meshes[0].primitives[1].targets.pop(); }); assert.ok(uneven.warnings.some(w => /hedef sayısı/.test(w)));
+    await assert.rejects(load(j => { j.accessors.find(a => a.type === 'SCALAR' && a.count === 6).count = 3; }), /target count/); const uneven = await load(j => { j.meshes[0].primitives[1].targets.pop(); }); assert.ok(uneven.warnings.some(w => /numbers of morph targets/.test(w)));
     const long = await load(j => { j.nodes[0].weights = [1, 2, 3]; }); long.scene.traverse(o => { if (o.isMesh) assert.equal(o.morphTargetInfluences.length, 2); }); const empty = await load(j => { delete j.nodes[0].mesh; }); assert.ok(empty.warnings.some(w => /morph/i.test(w)));
   } finally { console.warn = warn; }
 });

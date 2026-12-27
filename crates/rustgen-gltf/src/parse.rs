@@ -21,7 +21,7 @@ fn percent(s: &str) -> Result<Vec<u8>, Error> {
                 bytes
                     .next()
                     .and_then(|x| char::from(x).to_digit(16))
-                    .ok_or_else(|| invalid("Geçersiz yüzde kodu"))
+                    .ok_or_else(|| invalid("invalid percent encoding"))
             };
             (digit()? * 16 + digit()?) as u8
         } else {
@@ -120,7 +120,7 @@ fn check_indices(value: &Value, field: &str) -> Result<(), Error> {
                         | "mode"
                 ) =>
         {
-            return Err(invalid("Dizin taşması"));
+            return Err(invalid("index out of range"));
         }
         _ => {}
     }
@@ -134,7 +134,7 @@ fn validate_forest(root: &json::Root) -> Result<(), Error> {
     for node in &root.nodes {
         for i in node.children.iter().flatten() {
             if std::mem::replace(&mut child[i.value()], true) {
-                return Err(invalid("Birden fazla ebeveyn"));
+                return Err(invalid("more than one parent"));
             }
         }
     }
@@ -145,14 +145,14 @@ fn validate_forest(root: &json::Root) -> Result<(), Error> {
         stack.extend(root.nodes[i].children.iter().flatten().map(|c| c.value()));
     }
     if visited != root.nodes.len() {
-        return Err(invalid("Düğüm döngüsü"));
+        return Err(invalid("node cycle"));
     }
     Ok(())
 }
 
 fn validate(root: &json::Root) -> Result<(), Error> {
     if root.asset.version != "2.0" {
-        return Err(invalid("glTF sürümü"));
+        return Err(invalid("glTF version"));
     }
     // gltf-json 1.4.1 POSITION sınırlarını doğrularken dizine doğrudan erişiyor.
     for p in root.meshes.iter().flat_map(|m| &m.primitives) {
@@ -160,7 +160,7 @@ fn validate(root: &json::Root) -> Result<(), Error> {
             .values()
             .any(|i| i.value() >= root.accessors.len())
         {
-            return Err(invalid("Erişimci dizini"));
+            return Err(invalid("accessor index"));
         }
     }
     for camera in &root.cameras {
@@ -170,7 +170,7 @@ fn validate(root: &json::Root) -> Result<(), Error> {
             _ => false,
         };
         if !valid {
-            return Err(invalid("Kamera parametreleri"));
+            return Err(invalid("camera parameters"));
         }
     }
     let mut result = Ok(());
@@ -202,7 +202,7 @@ pub(super) fn read(bytes: &[u8], resolve: &mut Resolver<'_>) -> Result<Document,
         if bytes.len() < 12
             || u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize != bytes.len()
         {
-            return Err(invalid("GLB uzunluğu"));
+            return Err(invalid("GLB length"));
         }
         Some(gltf::binary::Glb::from_slice(bytes).map_err(invalid)?)
     } else {
@@ -222,7 +222,7 @@ pub(super) fn read(bytes: &[u8], resolve: &mut Resolver<'_>) -> Result<Document,
         return Err(Error::Unsupported(unsupported));
     }
     if !raw.is_object() {
-        return Err(invalid("glTF kök nesnesi"));
+        return Err(invalid("glTF root object"));
     }
     check_indices(&raw, "")?;
     if let Some(scenes) = raw.get_mut("scenes").and_then(Value::as_array_mut) {
@@ -272,20 +272,21 @@ pub(super) fn read(bytes: &[u8], resolve: &mut Resolver<'_>) -> Result<Document,
         .map(|s| format!("Desteklenmeyen eklenti: {s}"))
         .collect();
     if colored {
-        warnings.push("Morph renk hedefi atlandı".into());
+        warnings.push("morph colour target skipped".into());
     }
     let model = gltf::Document::from_json_without_validation(root);
     let mut bin = glb.and_then(|g| g.bin);
     let mut buffers = Vec::new();
     for buffer in model.buffers() {
         let mut data = match buffer.source() {
-            gltf::buffer::Source::Bin => {
-                bin.take().ok_or_else(|| invalid("Eksik BIN"))?.into_owned()
-            }
+            gltf::buffer::Source::Bin => bin
+                .take()
+                .ok_or_else(|| invalid("missing BIN"))?
+                .into_owned(),
             gltf::buffer::Source::Uri(uri) => resource(uri, resolve)?.0,
         };
         if data.len() < buffer.length() {
-            return Err(invalid("Eksik tampon verisi"));
+            return Err(invalid("missing buffer data"));
         }
         data.truncate(buffer.length());
         buffers.push(data);
@@ -303,11 +304,11 @@ pub(super) fn read(bytes: &[u8], resolve: &mut Resolver<'_>) -> Result<Document,
             (None, Some(i)) if views[i.value()].len() <= remaining => {
                 (views[i.value()].to_vec(), String::new())
             }
-            _ => return Err(invalid("Görüntü kaynağı")),
+            _ => return Err(invalid("image source")),
         };
         remaining = remaining
             .checked_sub(bytes.len())
-            .ok_or_else(|| invalid("Görüntü boyutu"))?;
+            .ok_or_else(|| invalid("image size"))?;
         let mime = image.mime_type.as_ref().map_or(mime, |m| m.0.clone());
         images.push(EncodedImage { mime, bytes });
     }

@@ -1,4 +1,4 @@
-// rustgen'in JavaScript API'si: three.js adları ve davranışı, çizim Rust'ta. `import * as THREE from 'three'` yerine geçer.
+// rustgen's JavaScript API: three.js's names and behaviour, drawing in Rust. Replaces `import * as THREE from 'three'`.
 export * from './three/constants.js';
 export * from './three/geometries/Geometries.js';
 export * from './three/extras/curves/Curves.js';
@@ -64,5 +64,5 @@ export * from './three/math/Interpolant.js';
 export { Material, MeshBasicMaterial, MeshStandardMaterial } from './src/materials.js';
 export * from './src/loaders.js';
 export { WebGPURenderer } from './src/renderer.js';
-/** Kopyalanan sınıfların three.js sürümü. */
+/** The three.js version of the copied classes. */
 export const REVISION = '188';

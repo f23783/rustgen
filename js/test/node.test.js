@@ -65,7 +65,7 @@ test('geometri içeriği değişince yalnız o geometri yüklenir', () => {
   const s = new R.Scene(), b = new Bridge(s), g = new R.BufferGeometry(), other = new R.Mesh(new R.BoxGeometry()); let n = 0; const real = b.native.set_geometry; b.native.set_geometry = function (...a) { n++; return real.apply(this, a); };
   g.setAttribute('position', new R.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3)); g.computeVertexNormals(); s.add(new R.Mesh(g), other); b.sync(); assert.equal(n, 2); b.sync(); assert.equal(n, 2);
   g.attributes.position.setX(1, 5); g.attributes.position.needsUpdate = true; b.sync(); assert.equal(n, 3); g.setIndex([0, 1, 2]); b.sync(); assert.equal(n, 4); g.setIndex(null); b.sync(); assert.equal(n, 5); g.deleteAttribute('uv'); b.sync(); assert.equal(n, 5);
-  g.setIndex([0, 1, 7]); assert.throws(() => b.sync(), /indeks/); g.setIndex([0, 1, 2]); b.sync();
+  g.setIndex([0, 1, 7]); assert.throws(() => b.sync(), /index exceeds/); g.setIndex([0, 1, 2]); b.sync();
 });
 
 test('değişmeyen kare hiçbir düğüm ya da malzeme aktarmaz', () => {
@@ -76,7 +76,7 @@ test('değişmeyen kare hiçbir düğüm ya da malzeme aktarmaz', () => {
 
 test('malzeme: setValues, atama, kopya ve uyarılar', t => {
   const said = []; t.mock.method(console, 'warn', m => said.push(m)); const m = new R.MeshStandardMaterial({ color: 0xff0000, roughness: .25, emissive: 'blue', wireframe: true, olmayan: 1 });
-  assert.equal(m.color.getHex(), 0xff0000); assert.equal(m.emissive.getHex(), 0x0000ff); assert.equal(m.wireframe, true); assert.ok(said.some(x => x.includes('wireframe'))); assert.ok(said.some(x => x.includes('olmayan')));
+  assert.equal(m.color.getHex(), 0xff0000); assert.equal(m.emissive.getHex(), 0x0000ff); assert.equal(m.wireframe, true); assert.ok(said.some(x => x.includes('wireframe'))); assert.ok(said.some(x => x.includes('has no')));
   const c = new R.Color(0x00ff00); m.color = c; assert.notEqual(m.color, c); assert.equal(m.color.getHex(), 0x00ff00); const k = m.clone(); k.color.set(1); assert.equal(m.color.getHex(), 0x00ff00); assert.equal(k.roughness, .25); assert.equal(m.color.clone().constructor, R.Color);
   assert.throws(() => new R.Mesh(new R.BoxGeometry(), [m]), /tek malzeme/); assert.throws(() => new R.Mesh(new R.BoxGeometry(), {}), TypeError);
 });

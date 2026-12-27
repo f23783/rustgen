@@ -56,7 +56,7 @@ impl Morph {
         let mut reach = Vec::with_capacity(targets.len());
         for (i, t) in targets.iter().enumerate() {
             for size in [t.position.len(), t.normal.len(), t.color.len()] {
-                assert!(size == 0 || size == vertices, "morph hedefinin uzunluğu");
+                assert!(size == 0 || size == vertices, "morph target length");
             }
             let mut far = 0.0f64;
             for v in 0..vertices {
@@ -73,10 +73,7 @@ impl Morph {
             row[1] = count as u32;
             count += row[0].count_ones() as usize;
         }
-        assert!(
-            count * stride <= u32::MAX as usize,
-            "morph verisi çok büyük"
-        );
+        assert!(count * stride <= u32::MAX as usize, "morph data too large");
         let mut deltas = vec![0.0; count * stride];
         for (i, t) in targets.iter().enumerate() {
             let below = (1u32 << (i % 32)) - 1;

@@ -56,7 +56,7 @@ impl Gpu {
             .map_err(err)?;
         let config = surface
             .get_default_config(&adapter, width, height)
-            .ok_or_else(|| JsError::new("yüzey desteklenmiyor"))?;
+            .ok_or_else(|| JsError::new("surface not supported"))?;
         surface.configure(&device, &config);
         let renderer = Renderer::new(device.clone(), queue.clone(), config.format);
         Ok(Self {
@@ -83,7 +83,9 @@ impl Gpu {
             | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             other => {
                 self.surface.configure(&self.device, &self.config);
-                return Err(JsError::new(&format!("kare alınamadı: {other:?}")));
+                return Err(JsError::new(&format!(
+                    "could not acquire a frame: {other:?}"
+                )));
             }
         };
         let size = self.size();
