@@ -1,12 +1,57 @@
 {
   "name": "rustgen",
-  "version": "0.9.0",
-  "private": true,
-  "description": "three.js'in sahne API'si, Rust'ta yazılmış GPU yönetimli bir çiziciyle.",
+  "version": "0.10.0",
+  "description": "three.js'in sahne API'si, Rust'ta yazılmış GPU yönetimli bir çiziciyle. three.js scene API on a GPU-driven Rust/WebGPU renderer.",
+  "keywords": [
+    "three",
+    "three.js",
+    "threejs",
+    "webgpu",
+    "wasm",
+    "rust",
+    "3d",
+    "renderer",
+    "gltf",
+    "gpu-driven"
+  ],
+  "homepage": "https://github.com/f23783/rustgen#readme",
+  "bugs": "https://github.com/f23783/rustgen/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/f23783/rustgen.git",
+    "directory": "js"
+  },
   "license": "MIT",
   "type": "module",
-  "exports": "./index.js",
-  "files": ["index.js", "src", "three", "pkg"],
-  "sideEffects": ["./src/native.js"],
-  "scripts": { "test": "node --test test/*.test.js" }
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "src",
+    "three",
+    "pkg",
+    "!pkg/*.d.ts",
+    "!three/core/ThreeObject3D.d.ts"
+  ],
+  "sideEffects": [
+    "./src/native.js"
+  ],
+  "engines": {
+    "node": ">=20.16"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "prepublishOnly": "./build.sh && npm test"
+  },
+  "devDependencies": {
+    "@types/three": "0.188.0",
+    "typescript": "7.1.2"
+  }
 }

@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "skipLibCheck": true, "paths": { "three": ["../../../index.d.ts"], "rustgen": ["../../../index.d.ts"] } },
+  "include": ["*.ts"]
+}

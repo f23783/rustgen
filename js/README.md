@@ -1,6 +1,14 @@
-# rustgen — JavaScript API'si
+# rustgen
 
-three.js r188'in sınıf adları ve davranışı; çizim Rust'ta (wasm + WebGPU). Var olan kodda değişen satır:
+**In English:** three.js r188's class names and behaviour on a GPU-driven renderer written in Rust (WebAssembly + WebGPU). Change the import, keep your scene code. TypeScript types included. Needs a browser with WebGPU; there is no WebGL fallback. The rest of the documentation is in Turkish.
+
+three.js r188'in sınıf adları ve davranışı; çizim Rust'ta (wasm + WebGPU). Ölçümler ve kaynak: [github.com/f23783/rustgen](https://github.com/f23783/rustgen).
+
+```sh
+npm install rustgen
+```
+
+Var olan kodda değişen satır:
 
 ```js
 import * as THREE from 'rustgen';           // önce: from 'three/webgpu'
@@ -8,7 +16,23 @@ const renderer = new THREE.WebGPURenderer();
 await renderer.init();                       // three.js'te de böyle; setAnimationLoop bunu kendi yapar
 ```
 
-Henüz npm'de değil. Deneme: `js/build.sh`, sonra `js/` klasörünü sun ve `ornek/` sayfasını aç. Import map'te `"three"` adını `index.js`'e çözersen değiştirilmemiş three.js eklentileri de çalışır; denenenler `OrbitControls`, `BufferGeometryUtils` ve `SkeletonUtils`.
+Paketleyici şart değil: paket düz ES modülleridir, `index.js`'i import map ile gösterip klasörü sunman yeter. wasm dosyası (650 KB gzip) içe aktarırken kendiliğinden iner.
+
+## three.js eklentileri, TypeScript ve paketleyiciler
+Değiştirilmemiş eklentiler, `three` adı rustgen'e çözülürse çalışır; denenenler `OrbitControls`, `BufferGeometryUtils` ve `SkeletonUtils`. Bunun için `three`'yi de kur ve yalnız tam `three` adını yönlendir:
+
+```js
+// vite.config.js
+export default {
+  resolve: { alias: [{ find: /^three$/, replacement: 'rustgen' }] },   // webpack: alias: { three$: 'rustgen' }
+  optimizeDeps: { exclude: ['rustgen', 'three'] },                      // Vite 7 ve öncesinde gerekli
+  build: { target: 'es2022' },                                          // Vite 6 ve öncesinde gerekli
+};
+```
+
+Tipler paketin içindedir. three.js'ten kopyalanan sınıflarınki `@types/three`'nindir; desteklenmeyen sınıf derlenmez, etkisi olmayan özellik editörde üstü çizili görünür. Eklentilerin tipleri için `@types/three` kur ve `tsconfig.json`'a `"paths": { "three": ["./node_modules/rustgen"] }` ekle.
+
+Denenenler: Vite 6, 7 ve 8, webpack 5, paketleyicisiz import map, TypeScript 5.9 ve 7.1. esbuild tek başına wasm dosyasını taşımaz: `pkg/rustgen_web_bg.wasm`'ı çıktının bir üstündeki `pkg/` klasörüne kopyala ya da `--external:rustgen` kullan. Node'da içe aktarmak ve sahne kurmak çalışır, çizmek tarayıcı ister.
 
 ## Var
 - **Sahne:** `Object3D`, `Group`, `Mesh`, `Scene` (renk ya da HDR arka plan, ortam haritası), `PerspectiveCamera`, `AmbientLight`, `DirectionalLight`, `PointLight`, gölgeler, katmanlar.
@@ -38,7 +62,7 @@ Henüz npm'de değil. Deneme: `js/build.sh`, sonra `js/` klasörünü sun ve `or
 - Saydam yüzeyler derinliğe yazmaz (`depthWrite: false` gibi).
 - `SkinnedMesh.bindMode` yalnız `AttachedBindMode` (glTF kuralı). Kemikler sahnede olmalıdır.
 - `dispose()` GPU kopyasını, onu kullanan son nesne gidince bırakır. Ortam haritaları sahneyle yaşar.
-- Yok: `InstancedMesh` ve `BatchedMesh` (gerekmez), `BackSide`, çoklu malzeme, çizgi, nokta, `Sprite`, `SkeletonHelper`, `SpotLight`, `HemisphereLight`, `OrthographicCamera`, `RenderTarget`, sis, kenar yumuşatma, düğüm malzemeleri (TSL), WebGL yedeği, TypeScript tipleri.
+- Yok: `InstancedMesh` ve `BatchedMesh` (gerekmez), `BackSide`, çoklu malzeme, çizgi, nokta, `Sprite`, `SkeletonHelper`, `SpotLight`, `HemisphereLight`, `OrthographicCamera`, `RenderTarget`, sis, kenar yumuşatma, düğüm malzemeleri (TSL), WebGL yedeği.
 
 ## Geliştirme
-`node js/vendor.mjs` kopyalanan three.js dosyalarını yeniler. `(cd js && npm test)` wasm sahnesini gerçek three.js'le karşılaştırır (önce `js/build.sh` ve `(cd bench/web && npm ci)`). Piksel eşliği: `bench/eslik.sh`.
+`js/build.sh` wasm'ı derler. `node js/vendor.mjs` kopyalanan three.js dosyalarını ve tipleri yeniler. `(cd js && npm test)` wasm sahnesini gerçek three.js'le, tipleri de çalışan API'yle karşılaştırır (önce `(cd bench/web && npm ci)` ve `(cd js && npm ci)`). Örnek sayfa: `js/`'yi sun, `ornek/`'i aç. Piksel eşliği: `bench/eslik.sh`.

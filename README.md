@@ -134,7 +134,7 @@ cargo install wasm-bindgen-cli --version 0.2.131 --locked
 cargo test -p rustgen-core -p rustgen-gltf
 cargo test -p rustgen-render                  # Vulkan/Metal/DX12 aygıtı ister
 bench/web/build.sh                            # wasm: js/pkg ve bench/web/pkg; çevrimdışı: RUSTGEN_OFFLINE=1
-(cd bench/web && npm ci) && (cd js && npm test)
+(cd bench/web && npm ci) && (cd js && npm ci && npm test)
 python3 -I bench/models/uret.py 500 2000      # deneme modelleri
 (cd bench/web && node run.mjs rustgen:dynamic:50000 webgl-nosort-batched:dynamic:50000)
 ```

@@ -90,5 +90,9 @@ jobs:
       - run: js/build.sh
       - run: npm ci
         working-directory: bench/web
+      - run: npm ci
+        working-directory: js
       - run: npm test
+        working-directory: js
+      - run: npm pack --dry-run
         working-directory: js

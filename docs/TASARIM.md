@@ -60,6 +60,13 @@ Tarayıcıda darboğaz çizim komutu sayısıdır: komut başına ~0,17 µs, 200
 - **Görünürlük:** küre `Σ|ağırlık| · hedefin en büyük kayması` kadar büyür (`displaced_within`). three.js küreyi ağırlıklardan bağımsız kurar; 1'i aşan ağırlıkta mesh erken silinebilir.
 - **Ağırlıklar** animasyonda dörderli bağlar olarak örneklenir (`Channel::Weights`), sonra mesh'in düz JS dizisine yazılır. Kemiklerdeki gibi wasm'da bırakılmaz: dizi başvurusu tutan kod (arayüz kaydırıcısı gibi) bayat değer görmesin. Değişen mesh'in ağırlıkları GPU'ya gider, `RenderBundle` yeniden kaydedilmez.
 
+## npm paketi ve tipler (v0.10)
+- Paket derlenmemiş ES modülleridir; tek ikili dosya wasm'dır ve `new URL(..., import.meta.url)` ile bulunur. Vite 8 ve webpack 5 bunu kendiliğinden taşır, taşımayanda hata ne yapılacağını söyler.
+- Kopyalanan three.js dosyalarının tipleri `@types/three`'nin aynı yoldaki dosyalarıdır (`vendor.mjs`), `@types/three` bağımlılık değildir: onun `Object3D`'si bizimkinde olmayan üyeler ister. Kendi sınıflarımızın tipleri `src/*.d.ts`'te elle yazılıdır.
+- `test/tipler.test.js` tipleri çalışan API'yle karşılaştırır: üyeler `keyof` ile iki yönde, varsayılan değerler tek tek. Yeni bir üye tipe yazılmadan test geçmez.
+- Etkisi olmayan özellikler tipte `@deprecated` olarak durur: var olan kod derlenir, editör üstünü çizer.
+- wasm'daki kaynak yolları derleyen makineyi göstermez (`--remap-path-prefix`); içindeki Rust kütüphanelerinin lisansları `pkg/THIRD-PARTY.txt`'tedir.
+
 ## Sınırlar
 README'deki listeye bak. Örnekli yolda aynı geometrinin örnek sırası atomiktir: aynı geometrinin tam çakışan opak örnekleri titreyebilir. Kümeli yolda sıra sabittir.
 
