@@ -1,6 +1,6 @@
 {
   "name": "rustgen",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "three.js's scene API on a GPU-driven renderer written in Rust (WebAssembly + WebGPU). Several times faster with many objects. TypeScript types included.",
   "keywords": [
     "three",
