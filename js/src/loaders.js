@@ -1,6 +1,11 @@
 import { decode_hdr, decode_image, GltfAsset } from './native.js';
 import { DirectionalLight, Group, Mesh, PerspectiveCamera, PointLight } from './objects.js';
 import { snapshot } from './bridge.js';
+import { Bone, Skeleton, SkinnedMesh } from './skinning.js';
+import { gltfTracks } from './animation.js';
+import { AnimationClip } from '../three/animation/AnimationClip.js';
+import { PropertyBinding } from '../three/animation/PropertyBinding.js';
+import { Matrix4 } from '../three/math/Matrix4.js';
 import { MeshBasicMaterial, MeshStandardMaterial } from './materials.js';
 import * as C from '../three/constants.js';
 import { BufferAttribute } from '../three/core/BufferAttribute.js';
@@ -40,7 +45,7 @@ class LoadedGeometry extends BufferGeometry {
   constructor(data) { super(); this._data = data; }
   _open() {
     const d = this._data; if (d === undefined || this._opened) return; this._opened = true; const a = this._attributes, put = (k, v, n) => { a[k] = new BufferAttribute(v, n); };
-    put('position', d.position(), 3); put('normal', d.normal(), 3); put('uv', d.uv(), 2); if (d.extended()) { put('uv1', d.uv1(), 2); put('color', d.color(), 4); put('tangent', d.tangent(), 4); } this._index = new BufferAttribute(d.index(), 1); this._base = snapshot(this);
+    put('position', d.position(), 3); put('normal', d.normal(), 3); put('uv', d.uv(), 2); if (d.extended()) { put('uv1', d.uv1(), 2); put('color', d.color(), 4); put('tangent', d.tangent(), 4); } if (d.skinned()) { put('skinIndex', d.joints(), 4); put('skinWeight', d.weights(), 4); } this._index = new BufferAttribute(d.index(), 1); this._base = snapshot(this);
   }
   get attributes() { this._open(); return this._attributes; }
   set attributes(v) { this._open(); this._attributes = v; }
@@ -84,17 +89,26 @@ export class GLTFLoader extends BinaryLoader {
       if (!basic) { m.flatShading = (bits & 32) !== 0; m.emissive.setRGB(f[6], f[7], f[8]); m.roughness = f[9]; m.metalness = f[10]; m.normalScale.set(f[12], f[13]); m.aoMapIntensity = f[14]; m.roughnessMap = m.metalnessMap = texture(w, 24); m.normalMap = texture(w, 32); m.aoMap = texture(w, 40); m.emissiveMap = texture(w, 48); }
       return m;
     });
-    const geometries = range(asset.geometry_count()).map(i => new LoadedGeometry(asset.geometry(i))), w = asset.nodes(), f = new Float32Array(w.buffer, w.byteOffset, w.length), all = [], byNode = new Map();
-    for (let k = 0; k < w.length; k += 14) {
-      const node = w[k + 1] === NONE ? new Group() : new Mesh(geometries[w[k + 1]], materials[w[k + 2]]); node.quaternion.set(f[k + 4], f[k + 5], f[k + 6], f[k + 7]); node.position.set(f[k + 8], f[k + 9], f[k + 10]); node.scale.set(f[k + 11], f[k + 12], f[k + 13]);
-      if (w[k + 3] !== NONE) { node.name = asset.node_name(w[k + 3]) ?? ''; if (json.nodes[w[k + 3]].extras) node.userData = json.nodes[w[k + 3]].extras; byNode.set(w[k + 3], node); } if (k > 0) all[w[k]].add(node); all.push(node);
+    const geometries = range(asset.geometry_count()).map(i => new LoadedGeometry(asset.geometry(i))), w = asset.nodes(), f = new Float32Array(w.buffer, w.byteOffset, w.length), all = [], byNode = new Map(), names = new Map();
+    // three.js `createUniqueName`: animasyon izleri düğümü bu adla bulur.
+    const unique = name => { const s = PropertyBinding.sanitizeNodeName(name ?? ''), n = names.get(s); names.set(s, n === undefined ? 0 : n + 1); return n === undefined ? s : `${s}_${n + 1}`; };
+    const title = json.scenes?.[json.scene ?? 0]?.name, sceneName = title ? unique(title) : '';
+    const joints = range(asset.skin_count()).map(i => asset.joints(i)), bones = new Set(joints.flatMap(j => [...j])), skinned = [], drawn = [];
+    for (let k = 0; k < w.length; k += 15) {
+      const source = w[k + 3], def = source === NONE ? {} : json.nodes[source], mesh = w[k + 1] === NONE ? null : new (w[k + 4] === NONE ? Mesh : SkinnedMesh)(geometries[w[k + 1]], materials[w[k + 2]]), bone = source !== NONE && bones.has(source), node = bone ? new Bone() : mesh ?? new Group();
+      if (mesh !== null) { drawn.push([mesh, source === NONE ? w[w[k] * 15 + 3] : source]); if (bone) node.add(mesh); }   // kemik kimliğini korur, mesh onun altına girer
+      node.quaternion.set(f[k + 5], f[k + 6], f[k + 7], f[k + 8]); node.position.set(f[k + 9], f[k + 10], f[k + 11]); node.scale.set(f[k + 12], f[k + 13], f[k + 14]); if (w[k + 4] !== NONE) skinned.push([mesh, w[k + 4]]);
+      if (source !== NONE) { if (def.extras) node.userData = { ...def.extras }; if (def.name) { node.userData.name = def.name; node.name = unique(def.name); } byNode.set(source, node); } if (k > 0) all[w[k]].add(node); all.push(node);
     }
+    for (const [mesh, at] of drawn) if (!mesh.name) { const m = json.nodes[at].mesh; mesh.name = unique(json.meshes[m].name || 'mesh_' + m); }
+    const skeletons = joints.map((j, i) => { const m = asset.inverse_bind(i); return new Skeleton([...j].map(n => byNode.get(n)), [...j].map((_, k) => new Matrix4().fromArray(m, k * 16))); }), bind = new Matrix4(); for (const [node, skin] of skinned) node.bind(skeletons[skin], bind);
+    const animations = range(asset.animation_count()).map(i => new AnimationClip(asset.animation_name(i) || 'animation_' + i, undefined, gltfTracks(asset, i, byNode)));
     const l = asset.lights(); for (let k = 0; k < l.length; k += 7) {
       const light = l[k + 1] === 1 ? new DirectionalLight(0xffffff, l[k + 5]) : new PointLight(0xffffff, l[k + 5], l[k + 6]); light.color.setRGB(l[k + 2], l[k + 3], l[k + 4]); light.position.set(0, 0, 0); if (light.isDirectionalLight) { light.target.position.set(0, 0, -1); light.add(light.target); } byNode.get(l[k]).add(light);
     }
     const c = asset.cameras(), cameras = []; for (let k = 0; k < c.length; k += 5) { const camera = new PerspectiveCamera(c[k + 1], c[k + 2], c[k + 3], c[k + 4]); byNode.get(c[k]).add(camera); cameras.push(camera); }
-    const scene = all[0]; scene.name = json.scenes?.[json.scene ?? 0]?.name ?? ''; const warnings = asset.warnings(); if (json.animations?.length) warnings.push('animasyonlar yok sayıldı'); for (const m of warnings) console.warn('rustgen glTF: ' + m);
+    const scene = all[0]; scene.name = sceneName; const warnings = asset.warnings(); for (const m of warnings) console.warn('rustgen glTF: ' + m);
     const associations = new Map([...byNode].map(([nodes, o]) => [o, { nodes }]));   // three.js'teki gibi: nesne → glTF düğümü
-    return { scene, scenes: [scene], cameras, parser: { json, associations }, animations: [], asset: json.asset ?? {}, userData: {}, warnings };
+    return { scene, scenes: [scene], cameras, parser: { json, associations }, animations, asset: json.asset ?? {}, userData: {}, warnings };
   }
 }

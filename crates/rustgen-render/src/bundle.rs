@@ -7,17 +7,20 @@ pub struct Command {
     pub maps: Option<gpu::BindGroup>,
     pub base: u32,
     pub ext: bool,
+    pub skin: bool,
 }
 
 #[derive(Default, PartialEq)]
 pub struct Commands {
     pub list: Vec<Command>,
+    skin: Option<(gpu::BindGroup, gpu::Buffer)>,
     pub clusters: Option<crate::clustered::Draws>,
     pub instanced: usize,
 }
 
 impl Commands {
     pub fn new(
+        b: &Buffers,
         layout: &crate::layout::Layout,
         batch: Option<&crate::clustered::Batch>,
         mut make: impl FnMut(usize, u32, Option<&gpu::BindGroupLayout>) -> Command,
@@ -33,6 +36,7 @@ impl Commands {
             }
         }
         Self {
+            skin: list.iter().any(|cmd| cmd.skin).then(|| b.skin_draw()),
             list,
             instanced,
             clusters: batch.map(|b| b.draws.clone()),
@@ -71,11 +75,13 @@ impl Opaque {
         }
         let mut ext = None;
         let commands = Commands::new(
+            b,
             layout,
             cache.clusters.main.as_ref(),
             |key, base, clusters| {
-                let class = cache.by_key[key];
-                let v = class.variant;
+                let class = cache.by_key[key & !crate::layout::SKIN];
+                let mut v = class.variant;
+                v.skin = key & crate::layout::SKIN != 0;
                 let pipeline = pipelines.ensure(device, v, false, format, clusters);
                 if v.ext && clusters.is_none() && ext.is_none() {
                     ext = b.ext.clone();
@@ -85,6 +91,7 @@ impl Opaque {
                     maps: class.set.map(|id| cache.textures.groups[id].clone()),
                     base,
                     ext: v.ext && clusters.is_none(),
+                    skin: v.skin,
                 }
             },
         );
@@ -150,6 +157,11 @@ pub fn record(
         }
         if let Some(maps) = &cmd.maps {
             encoder.set_bind_group(1, maps, &[]);
+        }
+        if cmd.skin {
+            let (bind, weights) = commands.skin.as_ref().unwrap();
+            encoder.set_bind_group(2, bind, &[]);
+            encoder.set_vertex_buffer(2 + u32::from(cmd.ext), weights.slice(..));
         }
         if g < commands.instanced {
             encoder.set_vertex_buffer(

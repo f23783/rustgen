@@ -4,7 +4,7 @@ use gltf::{
     accessor::{DataType, Dimensions},
     mesh::Mode,
 };
-use rustgen_core::{Geometry, Vertex, VertexExt};
+use rustgen_core::{Geometry, Vertex, VertexExt, VertexSkin};
 
 pub(super) fn views<'a>(
     model: &gltf::Document,
@@ -111,6 +111,37 @@ fn visit(
     Ok(())
 }
 
+/// Sonlu sayılar, `dims` bileşenli satırlar halinde.
+pub(super) fn floats(
+    a: &Accessor<'_>,
+    views: &[&[u8]],
+    dims: Dimensions,
+) -> Result<Vec<f32>, Error> {
+    if a.dimensions() != dims || a.data_type() == DataType::U32 {
+        return Err(invalid("Erişimci türü"));
+    }
+    let (ty, n) = (a.data_type(), dims.multiplicity());
+    // Matris sütunları 4 bayta hizalıdır; yalnız f32 matris (ters bağlama) desteklenir.
+    if dims == Dimensions::Mat4 && ty != DataType::F32 {
+        return Err(invalid("Matris türü"));
+    }
+    let mut out = vec![0.0; a.count() * n];
+    let write = |i: usize, row: &[u8]| {
+        for (x, bytes) in out[i * n..][..n]
+            .iter_mut()
+            .zip(row.chunks_exact(ty.size()))
+        {
+            *x = component(bytes, ty, a.normalized());
+            if !x.is_finite() {
+                return Err(invalid("Sonlu olmayan sayı"));
+            }
+        }
+        Ok(())
+    };
+    visit(a, views, write, false)?;
+    Ok(out)
+}
+
 pub(super) fn validate(a: &Accessor<'_>, views: &[&[u8]]) -> Result<(), Error> {
     visit(a, views, |_, _| Ok(()), true)
 }
@@ -159,11 +190,14 @@ pub(super) fn build(
         .count();
     let features = Attributes::of(p);
     let extended = features.color || features.tangent || p.get(&TexCoords(1)).is_some();
+    let skinned = p.get(&Joints(0)).is_some() && p.get(&Weights(0)).is_some();
     let n = p.indices().map_or(count, |a| a.count());
     if n < 3 || (p.mode() == Mode::Triangles && !n.is_multiple_of(3)) {
         return Err(invalid("Üçgen indeks sayısı"));
     }
-    let vertex_bytes = size_of::<Vertex>() + if extended { size_of::<VertexExt>() } else { 0 };
+    let vertex_bytes = size_of::<Vertex>()
+        + if extended { size_of::<VertexExt>() } else { 0 }
+        + if skinned { size_of::<VertexSkin>() } else { 0 };
     let index_bytes = if p.mode() == Mode::Triangles { 4 } else { 16 };
     *budget = count
         .checked_mul(vertex_bytes)
@@ -179,6 +213,11 @@ pub(super) fn build(
         count
     ];
     let mut ext = vec![VertexExt::default(); if extended { count } else { 0 }];
+    let empty = VertexSkin {
+        joints: [0; 4],
+        weights: [0.; 4],
+    };
+    let mut skin = vec![empty; if skinned { count } else { 0 }];
     for (semantic, a) in p.attributes() {
         let dims = match semantic {
             Positions | Normals => Vec3,
@@ -186,6 +225,7 @@ pub(super) fn build(
             Tangents => Vec4,
             Colors(0) if a.dimensions() == Vec3 => Vec3,
             Colors(0) => Vec4,
+            Joints(0) | Weights(0) if skinned => Vec4,
             _ => continue,
         };
         if a.count() != count || a.dimensions() != dims {
@@ -197,10 +237,19 @@ pub(super) fn build(
             }
         }
         let ty = a.data_type();
+        if semantic == Joints(0) && !matches!(ty, DataType::U8 | DataType::U16) {
+            return Err(invalid("JOINTS_0 türü"));
+        }
         visit(
             &a,
             views,
             |i, row| {
+                if semantic == Joints(0) {
+                    for (x, bytes) in skin[i].joints.iter_mut().zip(row.chunks_exact(ty.size())) {
+                        *x = unsigned(bytes) as u16;
+                    }
+                    return Ok(());
+                }
                 let dest: &mut [f32] = match semantic {
                     Positions => &mut vertices[i].position,
                     Normals => &mut vertices[i].normal,
@@ -208,6 +257,7 @@ pub(super) fn build(
                     TexCoords(1) => &mut ext[i].uv1,
                     Tangents => &mut ext[i].tangent,
                     Colors(0) => &mut ext[i].color,
+                    Weights(0) => &mut skin[i].weights,
                     _ => unreachable!(),
                 };
                 for (x, bytes) in dest.iter_mut().zip(row.chunks_exact(ty.size())) {
@@ -260,5 +310,15 @@ pub(super) fn build(
     }
     let mut geometry = Geometry::new(vertices, indices);
     geometry.ext = ext;
+    // three.js `SkinnedMesh.normalizeSkinWeights`
+    for v in &mut skin {
+        let sum: f32 = v.weights.iter().map(|w| w.abs()).sum();
+        v.weights = if sum > 0.0 {
+            v.weights.map(|w| w / sum)
+        } else {
+            [1.0, 0.0, 0.0, 0.0]
+        };
+    }
+    geometry.skin = skin;
     Ok(geometry)
 }

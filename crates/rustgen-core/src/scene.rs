@@ -1,6 +1,6 @@
 use crate::{
-    Backdrop, Environment, EnvironmentId, EnvironmentMap, Geometry, Material, Shadow, Texture,
-    TextureId,
+    Backdrop, Environment, EnvironmentId, EnvironmentMap, Geometry, Material, Shadow, Skin, SkinId,
+    Texture, TextureId,
 };
 use bytemuck::{Pod, Zeroable};
 use glam::{Affine3A, Quat, Vec3};
@@ -68,7 +68,7 @@ pub struct MeshRef {
     pub material: u32,
     /// 1 = görünür (ataları dahil)
     pub visible: u32,
-    /// `CAST` ve `RECEIVE` bitleri
+    /// Alt iki bit `CAST` ve `RECEIVE`, üst bitler iskelet numarası + 1.
     pub flags: u32,
 }
 /// Düğüm gölge düşürür.
@@ -76,6 +76,12 @@ pub const CAST: u32 = 1;
 /// Düğüm gölge alır.
 pub const RECEIVE: u32 = 2;
 pub const NONE: u32 = u32::MAX;
+
+impl MeshRef {
+    pub fn skin(&self) -> Option<SkinId> {
+        (self.flags >> 2).checked_sub(1).map(SkinId)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Light {
@@ -174,6 +180,8 @@ pub struct Scene {
     pub lights: Vec<Light>,
     geometries: Vec<Arc<Geometry>>,
     materials: Vec<Material>,
+    skins: Vec<Skin>,
+    skin_version: u64,
     textures: Vec<Texture>,
     environments: Vec<EnvironmentMap>,
     geometry_version: u64,
@@ -222,6 +230,25 @@ impl Scene {
         self.geometry_version += 1;
         self.structure_version += 1;
     }
+    pub fn add_skin(&mut self, s: Skin) -> SkinId {
+        assert_eq!(s.joints.len(), s.inverse_bind.len());
+        assert!(self.skins.len() < (u32::MAX >> 2) as usize);
+        let id = SkinId(self.skins.len() as u32);
+        self.skins.push(s);
+        self.skin_version += 1;
+        id
+    }
+    pub fn set_skin(&mut self, id: SkinId, s: Skin) {
+        assert_eq!(s.joints.len(), s.inverse_bind.len());
+        self.skins[id.0 as usize] = s;
+        self.skin_version += 1;
+    }
+    pub fn skins(&self) -> &[Skin] {
+        &self.skins
+    }
+    pub fn skin_version(&self) -> u64 {
+        self.skin_version
+    }
     pub fn add_material(&mut self, m: Material) -> MaterialId {
         let id = MaterialId(self.materials.len() as u32);
         self.materials.push(m);
@@ -265,7 +292,8 @@ impl Scene {
         m
     }
 
-    fn slot(&self, id: NodeId) -> Result<usize, SceneError> {
+    /// Güncel `worlds` ve `mesh_refs` dizini. Yapı değişince yeniden alınmalıdır.
+    pub fn slot(&self, id: NodeId) -> Result<usize, SceneError> {
         self.handles
             .get(id.index as usize)
             .filter(|h| h.slot != NONE && h.generation == id.generation)
@@ -544,15 +572,31 @@ impl Scene {
         }
         Ok(())
     }
+    /// İskeletli geometride mesh'in kendi dünya matrisi köşe konumunu etkilemez.
+    pub fn set_mesh_skin(&mut self, id: NodeId, skin: Option<SkinId>) -> Result<(), SceneError> {
+        let slot = self.slot(id)?;
+        let code = skin.map_or(0, |id| {
+            assert!((id.0 as usize) < self.skins.len());
+            (id.0 + 1) << 2
+        });
+        self.set_flags(slot, (self.meshes[slot].flags & (CAST | RECEIVE)) | code);
+        Ok(())
+    }
+    pub fn mesh_skin(&self, id: NodeId) -> Option<SkinId> {
+        self.meshes[self.slot(id).ok()?].skin()
+    }
     /// Düğümün gölge düşürmesi ve alması; three.js gibi ikisi de başta kapalıdır ve çocuklara geçmez.
     pub fn set_shadow(&mut self, id: NodeId, cast: bool, receive: bool) -> Result<(), SceneError> {
         let slot = self.slot(id)?;
         let flags = (cast as u32 * CAST) | (receive as u32 * RECEIVE);
+        self.set_flags(slot, (self.meshes[slot].flags & !(CAST | RECEIVE)) | flags);
+        Ok(())
+    }
+    fn set_flags(&mut self, slot: usize, flags: u32) {
         if self.meshes[slot].flags != flags {
             self.meshes[slot].flags = flags;
             self.structure_version += 1;
         }
-        Ok(())
     }
     /// Bütün düğümler, `mesh_refs` ile aynı sırada: ebeveyn çocuktan önce.
     pub fn nodes(&self) -> impl Iterator<Item = NodeId> {

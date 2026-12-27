@@ -21,6 +21,8 @@ pub struct Changes {
 #[derive(Default)]
 pub struct SceneCache {
     pub layout: Layout,
+    pub skin: crate::skin::Data,
+    skin_version: u64,
     pub clusters: crate::clustered::State,
     pub clustering: crate::Clustering,
     pub regroup: bool,
@@ -80,6 +82,7 @@ impl SceneCache {
             upload.write(&b.indices, draw.first_index as u64 * 4, &g.indices);
         }
         upload.replace(&mut b.geometries, &self.spheres);
+        self.skin.invalidate_geometry();
     }
 
     fn extensions(&mut self, scene: &Scene, b: &mut Buffers, upload: &mut Upload<'_>) {
@@ -177,8 +180,12 @@ impl SceneCache {
 
     pub fn restore_main(&mut self, scene: &Scene, b: &mut Buffers, upload: &mut Upload<'_>) {
         self.clusters.clear();
-        self.layout
-            .group(scene.mesh_refs(), &self.keys, &self.geometry_draws, false);
+        self.layout.group(
+            self.skin.refs(scene),
+            &self.keys,
+            &self.geometry_draws,
+            false,
+        );
         upload.rebind |= b.batches.update(&self.layout, 1, upload);
     }
 
@@ -219,9 +226,9 @@ impl SceneCache {
             self.texture_version = scene.texture_version();
         }
         let materials = fresh || moved || self.material_version != scene.material_version();
+        let skin_changed = changed || self.skin_version != scene.skin_version();
         if changed {
             upload.replace(&mut b.worlds, scene.worlds());
-            upload.replace(&mut b.meshes, scene.mesh_refs());
             self.structure_version = scene.structure_version();
         } else if scene.world_version() > self.world_version + 1 {
             upload.write(&b.worlds, 0, scene.worlds());
@@ -233,6 +240,18 @@ impl SceneCache {
                     &scene.worlds()[r.start as usize..r.end as usize],
                 );
             }
+        }
+        if skin_changed {
+            self.skin.sync(
+                scene,
+                b,
+                upload,
+                changed,
+                &self.geometry_draws,
+                &self.spheres,
+            );
+            self.skin_version = scene.skin_version();
+            record |= b.skin.is_some();
         }
         self.world_version = scene.world_version();
         if materials {
@@ -249,10 +268,14 @@ impl SceneCache {
             }
             if membership {
                 self.layout
-                    .rebuild(scene.mesh_refs(), &self.keys, &self.geometry_draws);
+                    .rebuild(self.skin.refs(scene), &self.keys, &self.geometry_draws);
             } else {
-                self.layout
-                    .group(scene.mesh_refs(), &self.keys, &self.geometry_draws, false);
+                self.layout.group(
+                    self.skin.refs(scene),
+                    &self.keys,
+                    &self.geometry_draws,
+                    false,
+                );
             }
             fallback = !self.clusters.group(
                 scene,
@@ -278,7 +301,7 @@ impl SceneCache {
             structure: changed || forced || fallback || moved,
             textures,
             fallback,
-            world,
+            world: world || (skin_changed && b.skin.is_some()),
             materials,
             lights,
             refresh: record || regroup || upload.rebind,

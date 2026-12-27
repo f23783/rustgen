@@ -79,11 +79,19 @@ pub struct Buffers {
     pub batches: Batches,
     pub vertices: Buffer,
     pub ext: Option<Buffer>,
+    pub weights: Option<Buffer>,
+    pub skin: Option<Box<crate::skin::Gpu>>,
     pub sorted: Option<Buffer>,
     pub indices: Buffer,
 }
 
 impl Buffers {
+    pub fn skin_draw(&self) -> (wgpu::BindGroup, Buffer) {
+        (
+            self.skin.as_ref().unwrap().draw.clone().unwrap(),
+            self.weights.clone().unwrap(),
+        )
+    }
     pub fn new(device: &Device) -> Self {
         let create = |name, size, usage| create_buffer(device, name, size, usage);
         let storage = Usage::STORAGE;
@@ -96,6 +104,8 @@ impl Buffers {
             geometries: create("geometries", 16, storage),
             batches: Batches::new(device),
             ext: None,
+            weights: None,
+            skin: None,
             sorted: None,
             vertices: create("vertices", size_of::<Vertex>(), Usage::VERTEX),
             indices: create("indices", 4, Usage::INDEX),

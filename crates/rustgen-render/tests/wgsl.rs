@@ -115,3 +115,42 @@ fn environments() {
         Capabilities::CUBE_ARRAY_TEXTURES,
     );
 }
+
+#[test]
+fn skin() {
+    let common = concat!(
+        include_str!("../src/shaders/frame.wgsl"),
+        include_str!("../src/shaders/common.wgsl")
+    );
+    validate(&[common, include_str!("../src/shaders/pose.wgsl")].concat());
+    validate(
+        &[common, include_str!("../src/shaders/cull.wgsl")]
+            .concat()
+            .replace("// @skin ", ""),
+    );
+    let vertices = [
+        common,
+        include_str!("../src/shaders/cluster.wgsl"),
+        include_str!("../src/shaders/skin.wgsl"),
+    ]
+    .concat();
+    validate(
+        &[
+            &vertices,
+            include_str!("../src/shaders/cast.wgsl"),
+            include_str!("../src/shaders/skin_cast.wgsl"),
+        ]
+        .concat(),
+    );
+    let source = [
+        &vertices,
+        include_str!("../src/shaders/draw.wgsl"),
+        include_str!("../src/shaders/skin_draw.wgsl"),
+        include_str!("../src/shaders/receive.wgsl"),
+        include_str!("../src/shaders/environment.wgsl"),
+    ]
+    .concat()
+    .replace("// @shadow ", "")
+    .replace("// @environment ", "");
+    validate_with(&source, Capabilities::CUBE_ARRAY_TEXTURES);
+}

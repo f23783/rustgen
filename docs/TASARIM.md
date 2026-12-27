@@ -45,6 +45,13 @@ Tarayıcıda darboğaz çizim komutu sayısıdır: komut başına ~0,17 µs, 200
 - Bozuk kaynak (yanlış uzunlukta dizi, biçimsiz doku) aktarımı yarıda kesmez: yeri boş kalır, hata kare sonunda atılır.
 - Çizimle ilgisi olmayan three.js sınıfları değiştirilmeden kopyalanır (`js/vendor.mjs`): davranış tanım gereği aynıdır ve three.js eklentileri çalışır.
 
+## Animasyon ve iskelet (v0.8)
+- **Örnekleme** (`rustgen-core/src/animation.rs`): zaman dizisi ortak kanallar bir kümedir; tek arama yapılır, değerler anahtar başına bitişik satırdadır. İmleç ileri yürür, bütün oynatma en çok anahtar sayısı kadar adım atar (`LeanAlgo/Anim.lean: play_linear`). Karıştırma sırası ve formülleri three.js `PropertyMixer`'ınkidir.
+- **Zamanlama** three.js'in kendi `AnimationMixer`/`AnimationAction` kodudur; yalnız iz hesabı Rust'a iner. Rust'ın karşılamadığı izler (malzeme, görünürlük, düzgün eğri) JS yolunda kalır.
+- **Kemik değerleri JS'e kopyalanmaz.** Karıştırıcının hesap numarası artar; bir kemiğin `position`'ı ya da `matrixWorld`'ü okunursa yalnız o düğüm çekilir. Duran animasyon elle yazılanı ezmez, three.js gibi.
+- **Palet GPU'dadır:** dünya matrisleri zaten orada olduğu için `dünya × ters bağlama` compute'ta çarpılır. Köşe shader'ı dört kemiği harmanlayıp düğümün dünya matrisi yerine koyar. Aynı geometrinin bütün kopyaları tek örnekli çizimdir.
+- **Görünürlük küresi** her karede duruştan hesaplanır: kemik başına bağlama küresi taşınır, kutuları birleştirilir (`blend_in_range`: ağırlıklı ortalama aralıktan çıkamaz). three.js küreyi bir kez, ilk duruşta hesaplar.
+
 ## Sınırlar
 README'deki listeye bak. Örnekli yolda aynı geometrinin örnek sırası atomiktir: aynı geometrinin tam çakışan opak örnekleri titreyebilir. Kümeli yolda sıra sabittir.
 

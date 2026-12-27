@@ -9,9 +9,9 @@ use std::collections::HashMap;
 use wgpu::{self as gpu, ShaderStages as Stage, util::DeviceExt};
 
 pub struct Pipelines {
-    pub cull: gpu::ComputePipeline,
+    cull: gpu::ComputePipeline,
     pub maps: gpu::BindGroupLayout,
-    variants: [Option<DrawPipelines>; 4],
+    variants: [Option<DrawPipelines>; 8],
     active: usize,
     dfg: gpu::TextureView,
     sampler: gpu::Sampler,
@@ -22,6 +22,7 @@ pub struct DrawPipelines {
     pub maps: gpu::BindGroupLayout,
     shader: gpu::ShaderModule,
     draw_layout: gpu::BindGroupLayout,
+    skin: Option<gpu::BindGroupLayout>,
 }
 
 pub struct Bindings {
@@ -114,19 +115,20 @@ fn draw_layout(device: &gpu::Device, shadows: bool, environment: bool) -> gpu::B
     })
 }
 
-pub fn cull_pipeline(device: &gpu::Device, entry: &str) -> gpu::ComputePipeline {
+pub fn cull_pipeline(device: &gpu::Device, entry: &str, skin: bool) -> gpu::ComputePipeline {
+    let source = concat!(
+        include_str!("shaders/frame.wgsl"),
+        include_str!("shaders/common.wgsl"),
+        include_str!("shaders/cull.wgsl")
+    );
     let cull_shader = device.create_shader_module(gpu::ShaderModuleDescriptor {
         label: Some("cull"),
-        source: gpu::ShaderSource::Wgsl(
-            concat!(
-                include_str!("shaders/frame.wgsl"),
-                include_str!("shaders/common.wgsl"),
-                include_str!("shaders/cull.wgsl")
-            )
-            .into(),
-        ),
+        source: gpu::ShaderSource::Wgsl(if skin {
+            source.replace("// @skin ", "").into()
+        } else {
+            source.into()
+        }),
     });
-
     device.create_compute_pipeline(&gpu::ComputePipelineDescriptor {
         label: Some(entry),
         layout: None,
@@ -169,13 +171,10 @@ impl Pipelines {
             ..Default::default()
         });
         Self {
-            cull: cull_pipeline(device, "cull"),
-            variants: [
-                Some(DrawPipelines::new(device, &maps, false, false)),
-                None,
-                None,
-                None,
-            ],
+            cull: cull_pipeline(device, "cull", false),
+            variants: std::array::from_fn(|i| {
+                (i == 0).then(|| DrawPipelines::new(device, &maps, false, false, None))
+            }),
             active: 0,
             maps,
             dfg,
@@ -183,10 +182,23 @@ impl Pipelines {
         }
     }
 
-    pub fn select(&mut self, device: &gpu::Device, shadows: bool, environment: bool) {
-        self.active = usize::from(shadows) | (usize::from(environment) << 1);
-        self.variants[self.active]
-            .get_or_insert_with(|| DrawPipelines::new(device, &self.maps, shadows, environment));
+    pub fn cull<'a>(&'a self, b: &'a Buffers) -> &'a gpu::ComputePipeline {
+        b.skin.as_ref().map_or(&self.cull, |s| &s.cull)
+    }
+
+    pub fn select(
+        &mut self,
+        device: &gpu::Device,
+        shadows: bool,
+        environment: bool,
+        skin: Option<&crate::skin::Gpu>,
+    ) {
+        self.active = usize::from(shadows)
+            | (usize::from(environment) << 1)
+            | (usize::from(skin.is_some()) << 2);
+        self.variants[self.active].get_or_insert_with(|| {
+            DrawPipelines::new(device, &self.maps, shadows, environment, skin)
+        });
     }
 
     pub fn current(&self) -> &DrawPipelines {
@@ -205,7 +217,7 @@ impl Pipelines {
     ) -> Bindings {
         let cull = bind_cull(
             device,
-            &self.cull,
+            self.cull(b),
             b,
             &b.batches,
             b.frame.as_entire_binding(),
@@ -280,6 +292,7 @@ impl DrawPipelines {
         maps: &gpu::BindGroupLayout,
         shadows: bool,
         environment: bool,
+        skin: Option<&crate::skin::Gpu>,
     ) -> Self {
         let source = concat!(
             include_str!("shaders/frame.wgsl"),
@@ -300,6 +313,12 @@ impl DrawPipelines {
                 source = (source.replace(marker, "") + code).into();
             }
         }
+        if skin.is_some() {
+            source.to_mut().push_str(concat!(
+                include_str!("shaders/skin.wgsl"),
+                include_str!("shaders/skin_draw.wgsl")
+            ));
+        }
         let shader = device.create_shader_module(gpu::ShaderModuleDescriptor {
             label: Some("draw"),
             source: gpu::ShaderSource::Wgsl(source),
@@ -308,6 +327,7 @@ impl DrawPipelines {
             draw: HashMap::new(),
             maps: maps.clone(),
             shader,
+            skin: skin.map(|s| s.layout.clone()),
             draw_layout: draw_layout(device, shadows, environment),
         }
     }
@@ -326,11 +346,11 @@ impl DrawPipelines {
             let layouts = [
                 Some(&self.draw_layout),
                 mapped.then_some(&self.maps),
-                clusters,
+                if v.skin { self.skin.as_ref() } else { clusters },
             ];
             let layout = device.create_pipeline_layout(&gpu::PipelineLayoutDescriptor {
                 label: Some("draw"),
-                bind_group_layouts: &layouts[..if clusters.is_some() {
+                bind_group_layouts: &layouts[..if clusters.is_some() || v.skin {
                     3
                 } else {
                     1 + usize::from(mapped)
@@ -345,7 +365,15 @@ impl DrawPipelines {
                 (true, false, true) => "standard_colored",
                 (true, true, _) => "standard_mapped",
             };
-            let vertex = if clusters.is_some() {
+            let vertex = if v.skin {
+                if v.ext {
+                    "skinned_ext"
+                } else if mapped {
+                    "skinned_uv"
+                } else {
+                    "skinned"
+                }
+            } else if clusters.is_some() {
                 if v.ext {
                     "clustered_ext"
                 } else if mapped {
@@ -361,7 +389,7 @@ impl DrawPipelines {
                 "vertex"
             };
             let attributes = gpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 3=>Float32x2];
-            let buffers = [
+            let mut buffers = [
                 Some(gpu::VertexBufferLayout {
                     array_stride: size_of::<Vertex>() as u64,
                     step_mode: gpu::VertexStepMode::Vertex,
@@ -377,7 +405,13 @@ impl DrawPipelines {
                     step_mode: gpu::VertexStepMode::Vertex,
                     attributes: &gpu::vertex_attr_array![4=>Float32x4,5=>Float32x4,6=>Float32x2],
                 }),
+                None,
             ];
+            let mut count = 2 + usize::from(v.ext);
+            if v.skin {
+                buffers[count] = Some(crate::skin::vertex_layout());
+                count += 1;
+            }
             let flags = [
                 ("colors", v.colors),
                 ("flat_shading", v.flat),
@@ -400,7 +434,7 @@ impl DrawPipelines {
                     buffers: if clusters.is_some() {
                         &[]
                     } else {
-                        &buffers[..2 + usize::from(v.ext)]
+                        &buffers[..count]
                     },
                 },
                 primitive: gpu::PrimitiveState {

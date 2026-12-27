@@ -60,19 +60,35 @@ impl Transparent {
         self.camera = Some((frustum, depth));
         self.items.clear();
         self.runs.clear();
+        self.ids.clear();
+        if b.skin.is_some() && changes.refresh {
+            self.items.reserve(slots.len());
+            self.ids.reserve(2 * slots.len());
+            self.runs.reserve(2 * slots.len());
+            vertex_buffer(upload.device, &mut b.sorted, slots.len() as u64 * 8);
+        }
+        let meshes = cache.skin.refs(scene);
         for &slot in slots {
-            let mesh = scene.mesh_refs()[slot as usize];
-            let [x, y, z] = scene.worlds()[slot as usize].rows.map(Vec4::from_array);
-            let sphere = Vec4::from_array(scene.geometries()[mesh.geometry as usize].sphere);
-            let p = sphere.with_w(1.);
-            let center = Vec3::new(x.dot(p), y.dot(p), z.dot(p));
-            let radius = sphere.w * (x * x + y * y + z * z).truncate().max_element().sqrt();
+            let mesh = meshes[slot as usize];
+            let mut class = cache.classes[mesh.material as usize];
+            class.variant.skin = mesh.visible > 1;
+            let (center, radius) = if class.variant.skin {
+                let skin = &scene.skins()[mesh.skin().unwrap().0 as usize];
+                cache.skin.bounds(scene, mesh.geometry as usize, skin)
+            } else {
+                let [x, y, z] = scene.worlds()[slot as usize].rows.map(Vec4::from_array);
+                let sphere = Vec4::from_array(scene.geometries()[mesh.geometry as usize].sphere);
+                let p = sphere.with_w(1.);
+                let center = Vec3::new(x.dot(p), y.dot(p), z.dot(p));
+                let radius = sphere.w * (x * x + y * y + z * z).truncate().max_element().sqrt();
+                (center, radius)
+            };
             if frustum.intersects_sphere(center, radius) {
                 self.items.push(Item {
                     z: depth.dot(center.extend(1.)),
                     slot,
                     geometry: mesh.geometry,
-                    class: cache.classes[mesh.material as usize],
+                    class,
                 });
             }
         }
@@ -80,9 +96,11 @@ impl Transparent {
             return;
         }
         // StandardDrawingPipeline uses clip z of the sphere center, without division by w.
-        self.items
-            .sort_by(|a, b| b.z.partial_cmp(&a.z).unwrap_or(std::cmp::Ordering::Equal));
-        self.ids.clear();
+        self.items.sort_unstable_by(|a, b| {
+            b.z.partial_cmp(&a.z)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.slot.cmp(&b.slot))
+        });
         // Renderer.renderObject (r188): a double-sided object draws its back faces and then
         // its front faces before the next object starts.
         for item in &self.items {

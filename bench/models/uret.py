@@ -1,4 +1,4 @@
-"""Deneme modellerini üretir (dış dosya indirmeden): ozellik.glb, golge.glb, metal.glb, ton.glb, cevre.hdr, muze-<K>.glb ve karma-<K>.glb. Kullanım: python3 -I uret.py [K | karma-K ...]"""
+"""Deneme modellerini üretir (dış dosya indirmeden): ozellik.glb, golge.glb, metal.glb, ton.glb, karakter.glb, cevre.hdr, muze-<K>.glb ve karma-<K>.glb. Kullanım: python3 -I uret.py [K | karma-K ...]"""
 import io, json, struct, sys, math
 from pathlib import Path
 import numpy as np
@@ -13,7 +13,7 @@ class Glb:
         if target: v['target'] = target
         s.j['bufferViews'].append(v); return len(s.j['bufferViews']) - 1
     def acc(s, a, kind, target=34962):
-        a = np.ascontiguousarray(a); ct = {'f': 5126, 'I': 5125, 'H': 5123, 'B': 5121}[a.dtype.char]
+        a = np.ascontiguousarray(a); ct = {'f': 5126, 'I': 5125, 'L': 5125, 'H': 5123, 'B': 5121}[a.dtype.char]
         d = dict(bufferView=s.view(a.tobytes(), target), componentType=ct, count=len(a), type=kind)
         if kind == 'VEC3' and target == 34962: d.update(min=a.min(0).tolist(), max=a.max(0).tolist())
         s.j['accessors'].append(d); return len(s.j['accessors']) - 1
@@ -22,7 +22,7 @@ class Glb:
         s.j['images'].append(dict(bufferView=s.view(b.getvalue()), mimeType='image/' + fmt.lower())); s.j['textures'].append(dict(source=len(s.j['images']) - 1, sampler=sampler)); return len(s.j['textures']) - 1
     def mat(s, **k): s.j['materials'].append(k); return len(s.j['materials']) - 1
     def mesh(s, g, m, **extra):
-        a = dict(POSITION=s.acc(g['p'], 'VEC3'), **{k: s.acc(v, t) for k, v, t in [('NORMAL', g.get('n'), 'VEC3'), ('TEXCOORD_0', g.get('uv'), 'VEC2'), ('TEXCOORD_1', g.get('uv1'), 'VEC2'), ('TANGENT', g.get('t'), 'VEC4'), ('COLOR_0', g.get('c'), 'VEC4')] if v is not None})
+        a = dict(POSITION=s.acc(g['p'], 'VEC3'), **{k: s.acc(v, t) for k, v, t in [('NORMAL', g.get('n'), 'VEC3'), ('TEXCOORD_0', g.get('uv'), 'VEC2'), ('TEXCOORD_1', g.get('uv1'), 'VEC2'), ('TANGENT', g.get('t'), 'VEC4'), ('COLOR_0', g.get('c'), 'VEC4'), ('JOINTS_0', g.get('j'), 'VEC4'), ('WEIGHTS_0', g.get('w'), 'VEC4')] if v is not None})
         p = dict(attributes=a, material=m, **extra)
         if g.get('i') is not None: p['indices'] = s.acc(g['i'].astype('I').reshape(-1), 'SCALAR', 34963)
         s.j['meshes'].append(dict(primitives=[p])); return len(s.j['meshes']) - 1
@@ -117,6 +117,43 @@ def muze(path, K, fmt='JPEG'):
     for k in range(K): g.node(mesh=g.mesh(ball(r.uniform(.6, 1.1), .5, k, *[(12, 8), (16, 12), (24, 16)][k % 3]), mats[k % 8]), translation=((r.random(3) - .5) * side).tolist())
     g.save(path)
 
+def karakter(path):
+    """İskelet denemesi: 42 kemikli insansı, iki parça (dokulu gövde, metal eklem küreleri). Klipler: 'yuru' (doğrusal, 30 kare/sn), 'salla' (kübik, yalnız kollar ve baş), 'dur' (basamaklı)."""
+    B = [('kalca', -1, (0, 1., 0)), ('bel', 0, (0, .15, 0)), ('gogus', 1, (0, .18, 0)), ('omuz', 2, (0, .17, 0)), ('boyun', 3, (0, .1, 0)), ('bas', 4, (0, .12, 0))]
+    for s, x in (('L', 1), ('R', -1)):
+        k = len(B); B += [(s + 'kopru', 3, (.09 * x, .02, 0)), (s + 'kol', k, (.12 * x, 0, 0)), (s + 'onkol', k + 1, (.27 * x, 0, 0)), (s + 'el', k + 2, (.25 * x, 0, 0))]
+        for f in range(5): B += [(f'{s}p{f}a', k + 3, (.08 * x, 0, .035 * (f - 2))), (f'{s}p{f}b', len(B), (.045 * x, 0, 0))]
+        k = len(B); B += [(s + 'uyluk', 0, (.1 * x, -.05, 0)), (s + 'baldir', k, (0, -.43, 0)), (s + 'ayak', k + 1, (0, -.42, .0)), (s + 'parmak', k + 2, (0, -.06, .14))]
+    n = len(B); rest = np.zeros((n, 3)); [rest.__setitem__(i, np.array(t) + (rest[p] if p >= 0 else 0)) for i, (_, p, t) in enumerate(B)]; kids = [[c for c in range(n) if B[c][1] == i] for i in range(n)]
+    R = lambda name: .17 if name in ('kalca', 'bel', 'gogus') else .15 if name == 'omuz' else .06 if name == 'boyun' else .13 if name == 'bas' else .018 if name[1] == 'p' and name[2:3].isdigit() else .085 if 'uyluk' in name else .055
+    parts = []; balls = []
+    for i, (name, p, _) in enumerate(B):
+        ends = [rest[c] for c in kids[i][:1]] or [rest[i] + (np.array([0, .16, 0]) if name == 'bas' else (rest[i] - rest[p]) * .6)]; a, b = rest[i], ends[0]; ax = b - a; L = np.linalg.norm(ax); ax = ax / L; e1 = np.cross(ax, [0, 0, 1.] if abs(ax[2]) < .9 else [1., 0, 0]); e1 /= np.linalg.norm(e1); e2 = np.cross(ax, e1); r = R(name)
+        def f(U, V): t = V * np.pi; c = -np.cos(t) * (.5 + r / L * .55) + .5; q = r * np.sin(t); w = U * 2 * np.pi; return a + ax * (c * L)[..., None] + e1 * (q * np.cos(w))[..., None] + e2 * (q * np.sin(w))[..., None]
+        s = surface(f, 12, 9); t = (s['p'] - a) @ ax / L; child = kids[i][0] if kids[i] else i; up = np.clip((.35 - t) / .7, 0, .5); dn = np.clip((t - .65) / .7, 0, .5); par = p if p >= 0 else i
+        s['j'] = np.stack([np.full_like(t, i), np.full_like(t, par), np.full_like(t, child), 0 * t], -1).astype('H'); s['w'] = np.stack([1 - up - dn, up, dn, 0 * t], -1).astype('f'); parts.append(s)
+        k = {q: v for q, v in ball(r * .55, u=10, v=7).items()}; k['p'] = (k['p'] + a + np.array([0, 0, r * .75])).astype('f'); m = len(k['p']); k['j'] = np.tile([i, 0, 0, 0], (m, 1)).astype('H'); k['w'] = np.tile([1., 0, 0, 0], (m, 1)).astype('f'); balls.append(k)
+    def join(ps): o = np.cumsum([0] + [len(q['p']) for q in ps]); return {**{k: np.concatenate([q[k] for q in ps]) for k in ('p', 'n', 'uv', 't', 'j', 'w')}, 'i': np.concatenate([q['i'] + d for q, d in zip(ps, o)])}
+    g = Glb(); body = g.mat(pbrMetallicRoughness=dict(baseColorTexture=dict(index=g.tex(tiles(256, 1, [230, 120, 60], [240, 215, 170]))), metallicFactor=0., roughnessFactor=.6), normalTexture=dict(index=g.tex(normalmap(noise(256, 3), 3)))); steel = g.mat(pbrMetallicRoughness=dict(baseColorFactor=[.35, .5, .75, 1], metallicFactor=.8, roughnessFactor=.35))
+    mesh = g.mesh(join(parts), body); second = g.mesh({k: v for k, v in join(balls).items() if k != 't'}, steel); g.j['meshes'][mesh]['primitives'] += g.j['meshes'].pop(second)['primitives']; g.j['meshes'][mesh]['name'] = 'govde'
+    base = len(g.j['nodes']); [g.node(False, name=name, translation=[float(x) for x in t], **(dict(children=[base + c for c in kids[i]]) if kids[i] else {})) for i, (name, _, t) in enumerate(B)]
+    ibm = np.tile(np.eye(4), (n, 1, 1)); ibm[:, 3, :3] = -rest; g.j['skins'] = [dict(joints=[base + i for i in range(n)], inverseBindMatrices=g.acc(ibm.astype('f').reshape(n, 16), 'MAT4', None))]
+    g.node(name='karakter', children=[base, g.node(False, name='govde', mesh=mesh, skin=0)]); at = {b[0]: i for i, b in enumerate(B)}
+    def quat(axis, a): a = np.asarray(a) / 2; return np.concatenate([np.sin(a)[:, None] * np.asarray(axis, float), np.cos(a)[:, None]], 1).astype('f')
+    def clip(name, times, tracks, mode='LINEAR'):
+        ti = g.acc(times.astype('f'), 'SCALAR', None); sm, ch = [], []
+        for bone, path, v in tracks: ch.append(dict(sampler=len(sm), target=dict(node=base + at[bone], path=path))); sm.append(dict(input=ti, output=g.acc(v.astype('f'), 'VEC4' if path == 'rotation' else 'VEC3', None), interpolation=mode))
+        g.j.setdefault('animations', []).append(dict(name=name, samplers=sm, channels=ch))
+    t = np.arange(37) / 30; w = t / 1.2 * 2 * np.pi; S = np.sin; tr = [('kalca', 'translation', np.stack([.02 * S(w), 1 + .025 * np.cos(2 * w), 0 * w], -1)), ('kalca', 'rotation', quat([0, 1, 0], .12 * S(w))), ('bel', 'rotation', quat([0, 1, 0], -.1 * S(w))), ('gogus', 'rotation', quat([0, 1, 0], -.12 * S(w))), ('omuz', 'rotation', quat([1, 0, 0], .05 * S(2 * w))), ('boyun', 'rotation', quat([0, 1, 0], .08 * S(w))), ('bas', 'rotation', quat([1, 0, 0], .06 * S(2 * w + 1)))]
+    for s, x, ph in (('L', 1, 0), ('R', -1, np.pi)):
+        q = w + ph; down = quat([0, 0, 1], np.full_like(w, -1.25 * x)); sw = quat([1, 0, 0], .6 * S(q)); a, b = sw.T, down.T; tr += [(s + 'kol', 'rotation', np.stack([a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]], -1)), (s + 'onkol', 'rotation', quat([0, 1, 0], x * (-.5 - .3 * S(q)))), (s + 'kopru', 'rotation', quat([0, 1, 0], .08 * S(q))), (s + 'el', 'rotation', quat([0, 0, 1], .2 * S(q + 1))),
+            (s + 'uyluk', 'rotation', quat([1, 0, 0], -.55 * S(q))), (s + 'baldir', 'rotation', quat([1, 0, 0], .45 + .45 * S(q - 1.2))), (s + 'ayak', 'rotation', quat([1, 0, 0], .25 * S(q + .6))), (s + 'parmak', 'rotation', quat([1, 0, 0], -.2 + .2 * S(q)))]
+        tr += [(f'{s}p{f}{e}', 'rotation', quat([0, 0, 1], x * (-.4 - .25 * S(w + f * .3)))) for f in range(5) for e in 'ab']
+    clip('yuru', t, tr)
+    k = np.array([0., .4, .7, 1.3, 1.6]); spline = lambda v: np.stack([np.gradient(v, k, axis=0), v, np.gradient(v, k, axis=0)], 1).reshape(-1, v.shape[1]); clip('salla', k, [('Rkol', 'rotation', spline(quat([0, 0, 1], [1.2, -.9, -1.2, -.8, 1.2]))), ('Ronkol', 'rotation', spline(quat([0, 0, 1], [0, -.9, -.2, -.9, 0]))), ('bas', 'rotation', spline(quat([0, 1, 0], [0, .5, .2, -.5, 0]))), ('bas', 'scale', spline(np.array([[1, 1, 1], [1.1, .9, 1.1], [.95, 1.1, .95], [1, 1, 1], [1, 1, 1.]])))], 'CUBICSPLINE')
+    clip('dur', np.array([0., .5, 1.]), [('gogus', 'rotation', quat([1, 0, 0], [.3, -.2, .3])), ('Luyluk', 'rotation', quat([1, 0, 0], [-1., .2, -1.]))], 'STEP')
+    g.save(path)
+
 def karma(path, K):
     """Küme + örnekli yol aynı karede: ~%70 benzersiz küçük geometri (10 malzeme sınıfı, saydam en çok 10), ~%25 üç paylaşılan mesh, 4 büyük, ~%5 iç içe."""
     g = Glb(); r = np.random.default_rng(42); P = lambda **k: dict(pbrMetallicRoughness=dict(dict(metallicFactor=0., roughnessFactor=.6), **k)); T = lambda i, **k: dict(index=i, **k)
@@ -201,7 +238,7 @@ def ton(path):
     g.save(path)
 
 if __name__ == '__main__':
-  here = Path(__file__).parent; ozellik(here / 'ozellik.glb'); golge(here / 'golge.glb'); cevre(here / 'cevre.hdr'); metal(here / 'metal.glb'); ton(here / 'ton.glb')
+  here = Path(__file__).parent; ozellik(here / 'ozellik.glb'); golge(here / 'golge.glb'); cevre(here / 'cevre.hdr'); metal(here / 'metal.glb'); ton(here / 'ton.glb'); karakter(here / 'karakter.glb')
   for a in sys.argv[1:] or ['2000', 'karma-600']:
     if a.startswith('karma-'): karma(here / f'{a}.glb', int(a[6:]))
     else: muze(here / f'muze-{int(a)}.glb', int(a))

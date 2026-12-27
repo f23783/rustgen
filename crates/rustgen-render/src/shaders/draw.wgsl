@@ -66,15 +66,19 @@ struct Varyings {
 
 fn project(p: vec3f, n: vec3f, slot: u32) -> Plain {
     let w = worlds[slot];
-    // Match the multiplication order in three.js mediumpModelViewMatrix.
-    let model = transpose(mat4x4f(w.x, w.y, w.z, vec4f(0.0, 0.0, 0.0, 1.0)));
-    let model_view = frame.view * model;
-    let position = model_view * vec4f(p, 1.0);
     // Cofactor rows, scaled by |det| relative to the inverse transpose.
     let x = cross(w.y.xyz, w.z.xyz);
     let y = cross(w.z.xyz, w.x.xyz);
     let z = cross(w.x.xyz, w.y.xyz);
     let normal = vec3f(dot(x, n), dot(y, n), dot(z, n)) * sign(dot(x, w.x.xyz));
+    return projected(p, normal, slot, w);
+}
+
+fn projected(p: vec3f, normal: vec3f, slot: u32, w: World) -> Plain {
+    // Match the multiplication order in three.js mediumpModelViewMatrix.
+    let model = transpose(mat4x4f(w.x, w.y, w.z, vec4f(0.0, 0.0, 0.0, 1.0)));
+    let model_view = frame.view * model;
+    let position = model_view * vec4f(p, 1.0);
     var id = meshes[slot].material;
     // @shadow id |= (meshes[slot].flags & 2u) << 30u;
     return Plain(frame.projection * position, position.xyz,
@@ -114,13 +118,22 @@ fn instanced_ext(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) slot
     return vertex_ext(p, n, slot, uv, tangent, color, uv1);
 }
 
+fn direction(w: World, n: vec3f) -> vec3f {
+    return vec3f(dot(w.x.xyz, n), dot(w.y.xyz, n), dot(w.z.xyz, n));
+}
+
 fn vertex_ext(p: vec3f, n: vec3f, slot: u32, uv: vec2f, tangent: vec4f,
               color: vec4f, uv1: vec2f) -> Varyings {
     let w = worlds[slot];
-    let t = vec3f(dot(w.x.xyz, tangent.xyz), dot(w.y.xyz, tangent.xyz), dot(w.z.xyz, tangent.xyz));
+    let t = direction(w, tangent.xyz);
     let v = project(p, n, slot);
     // three.js Bitangent.js (r188) builds this per vertex and interpolates it.
     let view_t = (frame.view * vec4f(t, 0)).xyz;
+    return extended(v, uv, vec4f(view_t, tangent.w), color, uv1);
+}
+
+fn extended(v: Plain, uv: vec2f, tangent: vec4f, color: vec4f, uv1: vec2f) -> Varyings {
+    let view_t = tangent.xyz;
     let bitangent = cross(v.normal, view_t * inverseSqrt(max(dot(view_t, view_t), 1e-30))) * tangent.w;
     return Varyings(v.clip, v.position, v.normal, v.material, uv,
                     vec4f(view_t, tangent.w), color, uv1, bitangent,

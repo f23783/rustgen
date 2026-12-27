@@ -1,0 +1,13 @@
+{"engine":"rustgen-js","mode":"dynamic","karakter":500,"cpu":2.48,"motor":3.256,"sunum":7.315,"sunumCpu":3.23,"samples":468,"first":601.46,"draws":3,"uploaded":1127904,"visible":993,"warnings":[]}
+{"engine":"webgl","mode":"dynamic","karakter":500,"cpu":36.915,"motor":37.863,"sunum":43.286,"sunumCpu":39.27,"samples":40,"first":1134.825}
+{"engine":"webgpu","mode":"dynamic","karakter":500,"cpu":45.655,"motor":47.49,"sunum":53.986,"sunumCpu":49.565,"samples":32,"first":1224.66}
+{"shadow":"gunes","engine":"rustgen-js","mode":"dynamic","karakter":500,"cpu":3.4,"motor":5.632,"sunum":10.4,"sunumCpu":3.705,"samples":274,"first":578.44,"draws":3,"uploaded":1128160,"visible":993,"warnings":[]}
+{"shadow":"gunes","engine":"webgl","mode":"dynamic","karakter":500,"cpu":52.6,"motor":54.12,"sunum":74.555,"sunumCpu":68.635,"samples":28,"first":1110.49}
+{"shadow":"gunes","engine":"webgpu","mode":"dynamic","karakter":500,"cpu":68.745,"motor":70.248,"sunum":74.34,"sunumCpu":71.46,"samples":22,"first":1703.385}
+{"engine":"rustgen-js","mode":"static","karakter":500,"cpu":0.8,"motor":3.149,"sunum":3.749,"sunumCpu":0.99,"samples":483,"first":492.755,"draws":3,"uploaded":0,"visible":993,"warnings":[]}
+{"engine":"webgl","mode":"static","karakter":500,"cpu":31.495,"motor":32.478,"sunum":42.507,"sunumCpu":38.43,"samples":47,"first":883.815}
+{"engine":"rustgen-js","mode":"dynamic","karakter":500,"cpu":2.635,"motor":3.264,"sunum":7.764,"sunumCpu":3.785,"samples":467,"first":597.55,"draws":3,"uploaded":1125648,"visible":993,"warnings":[]}
+{"shadow":"gunes","engine":"rustgen-js","mode":"dynamic","karakter":500,"cpu":3.205,"motor":5.654,"sunum":10.414,"sunumCpu":3.96,"samples":273,"first":646.405,"draws":3,"uploaded":1128160,"visible":993,"warnings":[]}
+{"engine":"webgl","mode":"dynamic","karakter":500,"cpu":35.6,"motor":36.168,"sunum":41.439,"sunumCpu":38.355,"samples":42,"first":1072.475}
+{"engine":"rustgen-js","mode":"dynamic","karakter":10,"cpu":0.145,"motor":0.348,"sunum":3.523,"sunumCpu":0.415,"samples":4322,"first":195.52,"draws":3,"uploaded":22464,"visible":21,"warnings":[]}
+{"engine":"webgl","mode":"dynamic","karakter":10,"cpu":0.665,"motor":0.877,"sunum":2.098,"sunumCpu":1.03,"samples":1713,"first":378.295}

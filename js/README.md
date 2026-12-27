@@ -8,11 +8,12 @@ const renderer = new THREE.WebGPURenderer();
 await renderer.init();                       // three.js'te de böyle; setAnimationLoop bunu kendi yapar
 ```
 
-Henüz npm'de değil. Deneme: `js/build.sh`, sonra `js/` klasörünü sun ve `ornek/` sayfasını aç. Import map'te `"three"` adını `index.js`'e çözersen değiştirilmemiş three.js eklentileri de çalışır; denenenler `OrbitControls` ve `BufferGeometryUtils`.
+Henüz npm'de değil. Deneme: `js/build.sh`, sonra `js/` klasörünü sun ve `ornek/` sayfasını aç. Import map'te `"three"` adını `index.js`'e çözersen değiştirilmemiş three.js eklentileri de çalışır; denenenler `OrbitControls`, `BufferGeometryUtils` ve `SkeletonUtils`.
 
 ## Var
 - **Sahne:** `Object3D`, `Group`, `Mesh`, `Scene` (renk ya da HDR arka plan, ortam haritası), `PerspectiveCamera`, `AmbientLight`, `DirectionalLight`, `PointLight`, gölgeler, katmanlar.
 - **Malzeme:** `MeshStandardMaterial`, `MeshBasicMaterial`; `map`, `normalMap`, `roughnessMap`, `metalnessMap`, `aoMap`, `emissiveMap`, `alphaTest`, `transparent`, köşe rengi.
+- **Animasyon:** `AnimationMixer`, `AnimationAction`, `AnimationClip`, bütün iz türleri, `AnimationUtils`, `SkinnedMesh`, `Skeleton`, `Bone`. `SkeletonUtils.clone` değiştirilmeden çalışır.
 - **Yükleyici:** `GLTFLoader`, `TextureLoader`, `HDRLoader`; bunlar rustgen'in kendisinin, `three/addons`'tan alma.
 - **three.js'ten değiştirilmeden kopyalanan (MIT, `three/`):** bütün matematik sınıfları, bütün hazır geometriler, `BufferGeometry`, eğriler, `Raycaster`, dokular, `FileLoader`, `Controls`.
 
@@ -20,6 +21,7 @@ Henüz npm'de değil. Deneme: `js/build.sh`, sonra `js/` klasörünü sun ve `or
 - Bir karenin JS bedeli **değişen** nesne sayısıyla büyür, toplamla değil. `matrixAutoUpdate = false`, elle birleştirme ya da `BatchedMesh` gerekmez.
 - Aynı geometri ve malzemeyi paylaş; tek tek yazılmış mesh'ler kendiliğinden tek çizimde toplanır.
 - Çok nesneyi tek çağrıda sil: `scene.remove(...liste)`. Tek tek silmek, three.js'te olduğu gibi, büyük `children` dizisini her seferinde kaydırır.
+- Animasyonlu kemiğin değeri wasm'da durur; `bone.position` okumak onu çeker. Her karede bütün kemikleri okumak bu kazancı geri verir.
 - Nesne eklemek, silmek, gizlemek bütün sahnenin GPU'ya yeniden yüklenmesine yol açar (50 bin nesnede 3,4 MB). Geometri içeriği değiştirmek bütün geometrileri yeniden yükler; her karede yapma.
 
 ## three.js'ten farklar
@@ -29,8 +31,9 @@ Henüz npm'de değil. Deneme: `js/build.sh`, sonra `js/` klasörünü sun ve `or
 - Aynı anda çizilen iki ağaç ortak nesne içeremez; yalnız en üstteki nesne çizilir.
 - Tuval her zaman opaktır; `scene.background = null` siyahtır.
 - Saydam yüzeyler derinliğe yazmaz (`depthWrite: false` gibi).
+- `SkinnedMesh.bindMode` yalnız `AttachedBindMode` (glTF kuralı). Kemikler sahnede olmalıdır.
 - `dispose()` GPU kopyasını, onu kullanan son nesne gidince bırakır. Ortam haritaları sahneyle yaşar.
-- Yok: `InstancedMesh` ve `BatchedMesh` (gerekmez), `BackSide`, çoklu malzeme, çizgi, nokta, `Sprite`, `SkinnedMesh`, animasyon, morph, `SpotLight`, `HemisphereLight`, `OrthographicCamera`, `RenderTarget`, sis, kenar yumuşatma, düğüm malzemeleri (TSL), WebGL yedeği, TypeScript tipleri.
+- Yok: `InstancedMesh` ve `BatchedMesh` (gerekmez), `BackSide`, çoklu malzeme, çizgi, nokta, `Sprite`, morph, `SkeletonHelper`, `SpotLight`, `HemisphereLight`, `OrthographicCamera`, `RenderTarget`, sis, kenar yumuşatma, düğüm malzemeleri (TSL), WebGL yedeği, TypeScript tipleri.
 
 ## Geliştirme
 `node js/vendor.mjs` kopyalanan three.js dosyalarını yeniler. `(cd js && npm test)` wasm sahnesini gerçek three.js'le karşılaştırır (önce `js/build.sh` ve `(cd bench/web && npm ci)`). Piksel eşliği: `bench/eslik.sh`.

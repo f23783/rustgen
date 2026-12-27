@@ -3,15 +3,14 @@
 @group(1) @binding(0) var color_map: texture_2d_array<f32>;
 @group(1) @binding(1) var color_sampler: sampler;
 
-fn project_shadow(p: vec3f, slot: u32) -> vec4f {
-    let w = worlds[slot];
+fn project_shadow(p: vec3f, w: World) -> vec4f {
     let model = transpose(mat4x4f(w.x, w.y, w.z, vec4f(0,0,0,1)));
     return frame.projection * ((frame.view * model) * vec4f(p, 1));
 }
 
 @vertex
 fn solid(@location(0) p: vec3f, @location(2) slot: u32) -> @builtin(position) vec4f {
-    return project_shadow(p, slot);
+    return project_shadow(p, worlds[slot]);
 }
 
 struct Mask {
@@ -26,7 +25,7 @@ fn masked(@location(0) p: vec3f, @location(2) slot: u32, @location(3) uv: vec2f)
 }
 
 fn project_mask(p: vec3f, slot: u32, uv: vec2f) -> Mask {
-    return Mask(project_shadow(p, slot), uv, meshes[slot].material);
+    return Mask(project_shadow(p, worlds[slot]), uv, meshes[slot].material);
 }
 
 @fragment
@@ -44,7 +43,7 @@ fn alpha_test(input: Mask) {
 @vertex
 fn clustered_solid(@builtin(vertex_index) id: u32) -> @builtin(position) vec4f {
     let v = corner(id);
-    return project_shadow(v.position, v.node);
+    return project_shadow(v.position, worlds[v.node]);
 }
 
 @vertex

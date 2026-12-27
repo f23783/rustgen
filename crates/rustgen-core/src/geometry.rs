@@ -35,6 +35,8 @@ pub struct Geometry {
     pub vertices: Vec<Vertex>,
     /// Boş ya da `vertices` ile aynı uzunlukta
     pub ext: Vec<VertexExt>,
+    /// Boş ya da `vertices` ile aynı uzunlukta
+    pub skin: Vec<crate::VertexSkin>,
     pub indices: Vec<u32>,
     /// yerel uzayda kapsayan küre: xyz merkez, w yarıçap
     pub sphere: [f32; 4],
@@ -77,6 +79,7 @@ impl Geometry {
         Self {
             vertices,
             ext: Vec::new(),
+            skin: Vec::new(),
             indices,
             sphere: center.as_vec3().extend(radius as f32).to_array(),
         }

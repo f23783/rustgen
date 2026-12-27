@@ -366,9 +366,11 @@ fn extensions_and_warnings() {
     m["textures"] = json!([]);
     m["extensionsRequired"] = json!([]);
     m["extensionsUsed"] = json!(["VENDOR_new"]);
-    m["animations"] = json!([{"channels":[],"samplers":[]}]);
-    m["skins"] = json!([{"joints":[1]}]);
-    m["nodes"] = json!([{"mesh":0,"skin":0,"camera":0,"children":[1]},{}]);
+    m["animations"] = json!([{"channels":[
+        {"sampler":0,"target":{"node":0,"path":"weights"}},
+        {"sampler":9,"target":{"path":"pointer"}}
+    ],"samplers":[]}]);
+    m["nodes"] = json!([{"mesh":0,"camera":0,"children":[1]},{}]);
     m["cameras"] =
         json!([{"type":"orthographic","orthographic":{"xmag":1,"ymag":1,"znear":0.1,"zfar":10}}]);
     m["meshes"][0]["primitives"] = json!([
@@ -382,9 +384,9 @@ fn extensions_and_warnings() {
     assert!(r.cameras.is_empty());
     for keyword in [
         "vendor_new",
-        "skin",
         "morph",
-        "animation",
+        "weights",
+        "pointer",
         "ortografik",
         "points",
         "lines",
@@ -641,4 +643,113 @@ fn empty_scene_and_deep_tree() {
     m["scenes"][0]["nodes"] = json!([0]);
     load(m.to_string().as_bytes(), &mut scene).unwrap();
     assert_eq!(scene.len(), 10002);
+}
+
+/// İki kemikli üçgen: biri kök, öteki 1 birim yukarıda.
+fn skinned() -> (Value, Vec<u8>) {
+    let (mut m, mut data) = triangle();
+    data.truncate(36);
+    data.extend([0, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0]); // JOINTS_0, u8
+    data.extend(floats(&[1., 1., 0., 0., 2., 0., 0., 0., 0., 0., 0., 0.]));
+    let mut inverse = glam::Mat4::IDENTITY.to_cols_array().to_vec();
+    inverse.extend(glam::Mat4::from_translation(Vec3::NEG_Y).to_cols_array());
+    data.extend(floats(&inverse));
+    data.extend(floats(&[0., 0.5, 2.])); // zaman
+    data.extend(floats(&[0., 1., 0., 0., 1., 0., 0., 3., 0.])); // konum
+    m["buffers"][0]["byteLength"] = json!(data.len());
+    let view =
+        |offset: usize, length: usize| json!({"buffer":0,"byteOffset":offset,"byteLength":length});
+    m["bufferViews"] = json!([
+        view(0, 36),
+        view(36, 12),
+        view(48, 48),
+        view(96, 128),
+        view(224, 12),
+        view(236, 36)
+    ]);
+    let float = |view: usize, count: usize, kind: &str| json!({"bufferView":view,"componentType":5126,"count":count,"type":kind});
+    m["accessors"] = json!([
+        m["accessors"][0],
+        {"bufferView":1,"componentType":5121,"count":3,"type":"VEC4"},
+        float(2, 3, "VEC4"), float(3, 2, "MAT4"), float(4, 3, "SCALAR"), float(5, 3, "VEC3")
+    ]);
+    m["meshes"][0]["primitives"] =
+        json!([{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2}}]);
+    // Kemikler mesh'ten sonra gelir.
+    m["nodes"] = json!([{"mesh":0,"skin":0},{"children":[2]},{"translation":[0,1,0]}]);
+    m["scenes"] = json!([{"nodes":[0,1]}]);
+    m["skins"] = json!([{"joints":[1,2],"inverseBindMatrices":3}]);
+    m["animations"] = json!([{"name":"kalk","samplers":[{"input":4,"output":5,"interpolation":"LINEAR"}],
+        "channels":[{"sampler":0,"target":{"node":2,"path":"translation"}}]}]);
+    (m, data)
+}
+
+#[test]
+fn skin_and_animation() {
+    use rustgen_core::animation::{Channel, Clip, Interpolation, Layer, Mixer, Source};
+    let (m, data) = skinned();
+    let mut s = Scene::new();
+    s.add_skin(Default::default()); // numaralar kaydırılır
+    let document = parse(&glb(&m, &data)).unwrap();
+    let r = document.instantiate(&mut s, vec![]).unwrap();
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    let nodes: Vec<_> = r.nodes.iter().map(|n| n.unwrap()).collect();
+    assert_eq!(s.mesh_skin(nodes[0]), Some(r.skins[0]));
+    let skin = &s.skins()[r.skins[0].0 as usize];
+    assert_eq!(skin.joints, [Some(nodes[1]), Some(nodes[2])]);
+    assert_eq!(skin.inverse_bind[1].translation.y, -1.0);
+    let v = &s.geometries()[0].skin;
+    assert_eq!(
+        (v[0].joints, v[0].weights),
+        ([0, 1, 0, 0], [0.5, 0.5, 0., 0.])
+    );
+    assert_eq!(v[1].weights, [1., 0., 0., 0.]);
+    assert_eq!(
+        (v[2].joints, v[2].weights),
+        ([1, 1, 0, 0], [1., 0., 0., 0.])
+    ); // toplamı sıfır
+
+    let a = &document.animations()[0];
+    assert_eq!(a.name.as_deref(), Some("kalk"));
+    let t = &a.tracks[0];
+    assert_eq!((t.target, t.channel), (2, Channel::Position));
+    assert_eq!(t.interpolation, Interpolation::Linear);
+    let mut mixer = Mixer::new();
+    let b = mixer.bind(t.target, t.channel);
+    let action = mixer.add_action(Arc::new(Clip::new(&a.tracks).unwrap()), vec![b]);
+    mixer.set_live(b, Some(glam::Vec4::ZERO));
+    mixer.evaluate(&[Layer {
+        source: Source::Clip(action, 1.25),
+        weight: 1.0,
+        additive: false,
+    }]);
+    mixer.apply(&mut s, 0, |t| r.nodes[t as usize]);
+    s.update();
+    assert_eq!(s.world(nodes[2]).translation.y, 2.0);
+}
+
+#[test]
+fn malformed_skins_and_animations_are_atomic() {
+    let (good, data) = skinned();
+    let edits: [(&str, Value); 9] = [
+        ("/skins/0/joints/1", json!(7)),
+        ("/skins/0/joints", json!([1])), // köşe ikinci kemiği kullanıyor
+        ("/accessors/3/count", json!(1)),
+        ("/accessors/3/type", json!("VEC4")),
+        ("/accessors/1/componentType", json!(5126)),
+        ("/animations/0/samplers/0/input", json!(99)),
+        ("/animations/0/samplers/0/output", json!(4)),
+        (
+            "/animations/0/samplers/0/interpolation",
+            json!("CUBICSPLINE"),
+        ),
+        ("/animations/0/channels/0/target/node", json!(3)),
+    ];
+    for (path, value) in edits {
+        let mut m = good.clone();
+        *m.pointer_mut(path).unwrap_or_else(|| panic!("{path}")) = value;
+        let mut s = Scene::new();
+        assert!(load(&glb(&m, &data), &mut s).is_err(), "{path}");
+        assert_eq!((counts(&s), s.skins().len()), ([0; 5], 0), "{path}");
+    }
 }

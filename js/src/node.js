@@ -17,7 +17,8 @@ export const ORDERS = ['XYZ', 'YXZ', 'ZXY', 'ZYX', 'YZX', 'XZY'];
 export const VISIBLE = 1, CAST = 2, RECEIVE = 4;
 // Düğüm durumu. DIRTY: aktarılmayı bekliyor; ANGLES: açılar esas (yoksa dördey); STALE: öteki dönüş gösterimi eskimiş; MATRIX: `matrix` güncel;
 // MANUAL: matrixAutoUpdate kapalı, çizime position/rotation/scale değil `matrix` gider.
-export const DIRTY = 1, ANGLES = 2, MANUAL = 16;
+// DRIVEN: `_driver` dolu; sık yollar tek sayı okur.
+export const DIRTY = 1, ANGLES = 2, MANUAL = 16, DRIVEN = 32;
 const STALE = 4, MATRIX = 8;
 let chunk, used = CHUNK, nextId = 0;
 
@@ -25,13 +26,15 @@ const like = (Class, Base) => Object.setPrototypeOf(Class.prototype, Base.protot
 
 class NodeVector {
   constructor(node, offset) { this._n = node; this._a = node._a; this._o = offset; }
-  get x() { return this._a[this._o]; }
-  set x(v) { this._a[this._o] = v; this._n._touch(0, 0); }
-  get y() { return this._a[this._o + 1]; }
-  set y(v) { this._a[this._o + 1] = v; this._n._touch(0, 0); }
-  get z() { return this._a[this._o + 2]; }
-  set z(v) { this._a[this._o + 2] = v; this._n._touch(0, 0); }
-  set(x, y, z = this.z) { const a = this._a, o = this._o; a[o] = x; a[o + 1] = y; a[o + 2] = z; this._n._touch(0, 0); return this; }
+  _at(i) { const n = this._n; if ((n._state & DRIVEN) !== 0) n._pull(); return this._a[this._o + i]; }
+  _put(i, v) { const n = this._n; if ((n._state & DRIVEN) !== 0) n._pull(); this._a[this._o + i] = v; n._touch(0, 0); }
+  get x() { return this._at(0); }
+  set x(v) { this._put(0, v); }
+  get y() { return this._at(1); }
+  set y(v) { this._put(1, v); }
+  get z() { return this._at(2); }
+  set z(v) { this._put(2, v); }
+  set(x, y, z = this.z) { if ((this._n._state & DRIVEN) !== 0) this._n._pull(); const a = this._a, o = this._o; a[o] = x; a[o + 1] = y; a[o + 2] = z; this._n._touch(0, 0); return this; }
   copy(v) { return this.set(v.x, v.y, v.z); }
   clone() { return new Vector3(this.x, this.y, this.z); }
 }
@@ -42,8 +45,8 @@ like(NodeVector, Vector3);
 function order(name) { const i = ORDERS.indexOf(name); if (i < 0) throw Error('bilinmeyen Euler sırası: ' + name); return i; }
 class NodeEuler {
   constructor(node) { this._n = node; }
-  _at(i) { const n = this._n; if ((n._state & (ANGLES | STALE)) === STALE) n._syncEuler(); return n._a[n._o + EULER + i]; }
-  _put(i, v) { const n = this._n; if ((n._state & (ANGLES | STALE)) === STALE) n._syncEuler(); n._a[n._o + EULER + i] = v; }
+  _at(i) { const n = this._n; if ((n._state & DRIVEN) !== 0) n._pull(); if ((n._state & (ANGLES | STALE)) === STALE) n._syncEuler(); return n._a[n._o + EULER + i]; }
+  _put(i, v) { const n = this._n; if ((n._state & DRIVEN) !== 0) n._pull(); if ((n._state & (ANGLES | STALE)) === STALE) n._syncEuler(); n._a[n._o + EULER + i] = v; }
   get x() { return this._at(0); }
   set x(v) { this._put(0, v); this._n._touch(ANGLES | STALE, 0); }
   get y() { return this._at(1); }
@@ -59,7 +62,7 @@ class NodeEuler {
   get _order() { return ORDERS[this._n._order]; }
   set _order(v) { this._at(0); this._n._order = order(v); }   // bayat açılar önce eski sırayla hesaplanır
   set(x, y, z, o3) {
-    const n = this._n, a = n._a, o = n._o + EULER; a[o] = x; a[o + 1] = y; a[o + 2] = z; if (o3 !== undefined) n._order = order(o3);
+    const n = this._n, a = n._a, o = n._o + EULER; if ((n._state & DRIVEN) !== 0) n._pull(); a[o] = x; a[o + 1] = y; a[o + 2] = z; if (o3 !== undefined) n._order = order(o3);
     n._touch(ANGLES | STALE, 0); return this;
   }
   copy(e) { return this.set(e._x, e._y, e._z, e._order); }
@@ -76,8 +79,8 @@ class NodeLayers extends Layers {
 
 class NodeQuaternion {
   constructor(node) { this._n = node; }
-  _at(i) { const n = this._n; if ((n._state & (ANGLES | STALE)) === (ANGLES | STALE)) n._syncQuaternion(); return n._a[n._o + QUAT + i]; }
-  _put(i, v) { const n = this._n; if ((n._state & (ANGLES | STALE)) === (ANGLES | STALE)) n._syncQuaternion(); n._a[n._o + QUAT + i] = v; }
+  _at(i) { const n = this._n; if ((n._state & DRIVEN) !== 0) n._pull(); if ((n._state & (ANGLES | STALE)) === (ANGLES | STALE)) n._syncQuaternion(); return n._a[n._o + QUAT + i]; }
+  _put(i, v) { const n = this._n; if ((n._state & DRIVEN) !== 0) n._pull(); if ((n._state & (ANGLES | STALE)) === (ANGLES | STALE)) n._syncQuaternion(); n._a[n._o + QUAT + i] = v; }
   get _x() { return this._at(0); }
   set _x(v) { this._put(0, v); }
   get _y() { return this._at(1); }
@@ -86,7 +89,7 @@ class NodeQuaternion {
   set _z(v) { this._put(2, v); }
   get _w() { return this._at(3); }
   set _w(v) { this._put(3, v); }
-  set(x, y, z, w) { const n = this._n, a = n._a, o = n._o + QUAT; a[o] = x; a[o + 1] = y; a[o + 2] = z; a[o + 3] = w; this._onChangeCallback(); return this; }
+  set(x, y, z, w) { const n = this._n, a = n._a, o = n._o + QUAT; if ((n._state & DRIVEN) !== 0) n._pull(); a[o] = x; a[o + 1] = y; a[o + 2] = z; a[o + 3] = w; this._onChangeCallback(); return this; }
   copy(q) { return this.set(q.x, q.y, q.z, q.w); }
   clone() { return new Quaternion(this._x, this._y, this._z, this._w); }
   _onChangeCallback() { this._n._touch(STALE, ANGLES); }
@@ -105,7 +108,8 @@ export class Object3D extends EventDispatcher {
     // Sık dokunulan alanlar başta: nesne başına tek önbellek satırı.
     this._state = 0; this._bridge = null; this._id = -1; this._order = 0; this._rotation = null; this._position = null; this._quaternion = null; this._scale = null;
     this._flags = VISIBLE; this.parent = null; this._c = null; this.id = nextId++; this.name = '';
-    this._matrix = null; this._world = null; this._up = null; this._userData = null; this._uuid = null; this._layers = null;
+    this._matrix = null; this._world = null; this._up = null; this._userData = null; this._animations = null; this._uuid = null; this._layers = null;
+    this._driver = null; this._seen = 0; this._slot = null; this._joint = null;   // _driver: bu düğümü oynatan karıştırıcı (animation.js); _joint: kemiği olduğu iskelet kayıtları (bridge.js)
   }
   get position() { return this._position ??= new NodeVector(this, this._o); }
   get scale() { return this._scale ??= new NodeVector(this, this._o + SCALE); }
@@ -114,6 +118,8 @@ export class Object3D extends EventDispatcher {
   get children() { return this._c ??= []; }
   get up() { return this._up ??= Object3D.DEFAULT_UP.clone(); }
   set up(v) { this._up = v; }
+  get animations() { return this._animations ??= []; }
+  set animations(v) { this._animations = v; }
   get userData() { return this._userData ??= {}; }
   set userData(v) { this._userData = v; }
   get uuid() { return this._uuid ??= generateUUID(); }
@@ -128,6 +134,11 @@ export class Object3D extends EventDispatcher {
 
   _flag(bit, on) { const f = on ? this._flags | bit : this._flags & ~bit; if (f !== this._flags) { this._flags = f; this._bridge?.flags.push(this); } }
   _touch(set, clear) { const s = this._state; this._state = s & ~(clear | MATRIX) | set | DIRTY; if ((s & DIRTY) === 0 && this._bridge !== null) this._bridge.moved.push(this); }
+  /** Karıştırıcının değerleri wasm'dadır; yalnız okunan ya da elle yazılan düğüm onları çeker. */
+  _pull() { if (this._seen !== this._driver.epoch) this._driver.read(this); }
+  /** `read` için: sürülen dördey yazıldı, açılar eskidi. */
+  _turned() { this._state = this._state & ~(ANGLES | MATRIX) | STALE; }
+  _posed() { this._state &= ~MATRIX; }
   _syncEuler() {
     const a = this._a, o = this._o; this._state &= ~STALE; quaternion.set(a[o + QUAT], a[o + QUAT + 1], a[o + QUAT + 2], a[o + QUAT + 3]);
     euler.setFromQuaternion(quaternion, ORDERS[this._order]); a[o + EULER] = euler._x; a[o + EULER + 1] = euler._y; a[o + EULER + 2] = euler._z;
@@ -138,10 +149,10 @@ export class Object3D extends EventDispatcher {
   }
 
   // Elle yazılmış matris, dönüşüme dokunulana kadar korunur.
-  get matrix() { if (this._matrix === null) this.updateMatrix(); else if ((this._state & (MATRIX | MANUAL)) === 0) this.updateMatrix(); return this._matrix; }
+  get matrix() { if (this._driver !== null) this._pull(); if (this._matrix === null) this.updateMatrix(); else if ((this._state & (MATRIX | MANUAL)) === 0) this.updateMatrix(); return this._matrix; }
   updateMatrix() { (this._matrix ??= new Matrix4()).compose(this.position, this.quaternion, this.scale); this._state |= MATRIX; this._matrixChanged(); }
   get matrixAutoUpdate() { return (this._state & MANUAL) === 0; }
-  set matrixAutoUpdate(v) { if (v === this.matrixAutoUpdate) return; if (!v) this.matrix; this._state ^= MANUAL; this._touch(0, 0); }
+  set matrixAutoUpdate(v) { if (v === this.matrixAutoUpdate) return; if (!v) this.matrix; this._state ^= MANUAL; this._touch(0, 0); if (this._driver !== null) this._bridge?.link(this._driver); }
   /** matrixAutoUpdate = false iken `matrix`'e yazılanı çizime yollar; three.js'teki gibi bu çağrılardan biri gerekir. */
   _matrixChanged() { if ((this._state & MANUAL) !== 0) this._touch(0, 0); }
   get matrixWorldNeedsUpdate() { return false; }
@@ -187,11 +198,13 @@ export class Object3D extends EventDispatcher {
   }
   clone(recursive) { return new this.constructor().copy(this, recursive); }
   copy(source, recursive = true) {
+    if (source._driver !== null) source._pull(); if (this._driver !== null) this._pull();
     this.name = source.name; this._up = source._up === null ? null : source._up.clone();
     this._a.set(source._a.subarray(source._o, source._o + STRIDE), this._o); this._order = source._order; this._matrix = source._matrix === null ? null : source._matrix.clone();
     this._touch(source._state & (ANGLES | STALE | MANUAL), ANGLES | STALE | MANUAL); if (this._matrix !== null) this._state |= source._state & MATRIX;
     this.visible = source.visible; this.castShadow = source.castShadow; this.receiveShadow = source.receiveShadow;
     if (source._layers !== null || this._layers !== null) this.layers.mask = source._layers === null ? 1 : source._layers.mask;
+    this._animations = source._animations === null ? null : source._animations.slice();
     this._userData = source._userData === null ? null : JSON.parse(JSON.stringify(source._userData)); if (source.frustumCulled !== this.frustumCulled) this.frustumCulled = source.frustumCulled;
     if (recursive) for (const c of source.children) this.add(c.clone());
     return this;

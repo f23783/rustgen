@@ -66,6 +66,22 @@ JS'ten sürmenin bedeli yalnız kıpırdayan nesne başınadır, ~50 ns: yazma, 
 
 ![10.000 ayrı mesh, JavaScript'ten sürülüyor](docs/gorsel/js.png)
 
+### Animasyon ve iskelet (v0.8)
+Her biri kendi iskeleti (42 kemik), kendi `AnimationMixer`'ı ve kendi hızı olan 500 karakter; 9 bin köşe, iki malzeme. Kod iki motorda aynı JavaScript: `GLTFLoader`, `SkeletonUtils.clone`, `mixer.update`.
+
+| Sahne | rustgen, JS'ten | three.js WebGL | three.js WebGPU |
+|---|---|---|---|
+| 500 karakter oynuyor | **3,3 / 7,3–7,8** | 36–38 / 41–43 | 47 / 54 |
+| oynuyor, güneş gölgeli | **5,6–5,7 / 10,4** | 54 / 75 | 70 / 74 |
+| kemikler duruyor, yalnız kamera | **3,1 / 3,7** | 32 / 43 | – |
+| 10 karakter oynuyor | **0,35** / 3,5 | 0,88 / **2,1** | – |
+
+Ölçerken aynı GPU'da bir oyun açıktı; bütün motorlar aynı koşulda, dönüşümlü ölçüldü. Oranlar koşudan koşuya tutarlı, boş makinede mutlak süreler farklı olabilir.
+
+rustgen'de sahnenin tamamı üç çizim komutu. three.js'in `BatchedMesh` ve `InstancedMesh`'i iskelet desteklemiyor, bu yüzden elle ayar sütunu da yok.
+
+![Aynı sahnede 25 karakter: üç klip, güneş gölgesi, HDR arka plan, ACES](docs/gorsel/karakter.png)
+
 ### Gerçek model: DamagedHelmet
 Khronos'un deneme modeli (tek nesne, 15 bin üçgen, 5 JPEG doku), güneş gölgesi ve HDR haritayla. Beş açıda görüntü three.js WebGPU ile eş (ortalama fark ≤ 0,013/255), uyarı yok.
 
@@ -89,7 +105,7 @@ Okurken:
 
 ![rustgen ile çizilmiş metal küreler](docs/gorsel/metal.png)
 
-Eşlik: `bench/eslik.sh` on beş sahneyi JavaScript API'si ve three.js WebGPU ile çizip karşılaştırır.
+Eşlik: `bench/eslik.sh` on sekiz sahneyi JavaScript API'si ve three.js WebGPU ile çizip karşılaştırır.
 Tekrar: `bench/web/build.sh && cd bench/web && node run.mjs rustgen:dynamic:50000 webgl-nosort-batched:dynamic:50000`
 
 ## Kurulum
@@ -134,11 +150,23 @@ Parlak alanlar beyaza kırpılmak yerine yumuşakça sıkışır. Başta kapalı
 
 ![Aynı sahne: kapalı, ACES, AgX, Neutral](docs/gorsel/ton.png)
 
+## Animasyon
+```rust
+let document = rustgen_gltf::Document::parse(&bytes, &mut |_| None)?;              // sonra `instantiate`; iskelet kendiliğinden bağlanır
+let clip = Arc::new(Clip::new(&document.animations()[0].tracks)?);
+let mut mixer = Mixer::new();
+let bindings = clip.channels().iter().map(|&(node, channel)| mixer.bind(node, channel)).collect();
+let walk = mixer.add_action(clip, bindings);                                       // `set_live` ile bağları aç
+mixer.evaluate(&[Layer { action: walk, time, weight: 1.0, additive: false }]);     // birden çok katman karışır
+mixer.apply(&mut scene, since, |node| loaded.nodes[node as usize]);
+```
+Doğrusal, basamaklı ve glTF kübik izler. Döngü, geçiş ve olaylar Rust tarafında çağırana kalır; JavaScript'te three.js'in `AnimationMixer`'ı hepsini verir.
+
 ## glTF
-`rustgen_gltf::load_file("model.glb", &mut scene)`. GLB ve JSON, PNG/JPEG, beş PBR haritası, maske ve saydamlık, köşe rengi, nokta/yön ışığı, unlit, uv dönüşümü. Yok sayılan her özellik `Loaded::warnings`'e yazılır.
+`rustgen_gltf::load_file("model.glb", &mut scene)`. GLB ve JSON, PNG/JPEG, beş PBR haritası, maske ve saydamlık, köşe rengi, iskelet, animasyon, nokta/yön ışığı, unlit, uv dönüşümü. Yok sayılan her özellik `Loaded::warnings`'e yazılır.
 Deneme modelleri: `python3 -I bench/models/uret.py 500 2000`; karşılaştırma: `node run.mjs rustgen:static:@ozellik webgpu:static:@ozellik --shot=/tmp/x` ve `bench/fark.py`.
 
 ## Yok (henüz)
-Özel ton eğrisi, malzeme başına ortam haritası, küp/EXR/KTX2 harita, VSM ve basit gölge süzgeci, basamaklı gölge, animasyon, iskelet, morph, Draco/meshopt/KTX2, spot ışık, WebGL2 yedeği. JavaScript tarafının eksikleri: [js/README.md](js/README.md). Dokular CPU belleğinde de kalır.
+Özel ton eğrisi, malzeme başına ortam haritası, küp/EXR/KTX2 harita, VSM ve basit gölge süzgeci, basamaklı gölge, morph, Draco/meshopt/KTX2, spot ışık, WebGL2 yedeği. JavaScript tarafının eksikleri: [js/README.md](js/README.md). Dokular CPU belleğinde de kalır.
 
 Tasarım: `docs/TASARIM.md`. Lean ispatları: `.lean-algo/`. Gölgelendirme three.js'ten uyarlandı (MIT, `crates/rustgen-render/src/shaders/three-LICENSE`).

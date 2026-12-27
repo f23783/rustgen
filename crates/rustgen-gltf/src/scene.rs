@@ -6,7 +6,9 @@ use crate::{
 };
 use glam::{Affine3A, Mat4, Quat, Vec3};
 use gltf::{camera::Projection, khr_lights_punctual::Kind, mesh::Mode};
-use rustgen_core::{GeometryId, Light, MaterialId, PerspectiveCamera, Scene, Transform};
+use rustgen_core::{
+    GeometryId, Light, MaterialId, PerspectiveCamera, Scene, Skin, SkinId, Transform,
+};
 use std::collections::HashMap;
 
 fn local(node: &gltf::Node<'_>) -> Result<Transform, Error> {
@@ -37,6 +39,16 @@ fn local(node: &gltf::Node<'_>) -> Result<Transform, Error> {
         rotation,
         scale,
     })
+}
+
+fn inverse_bind(skin: &gltf::Skin<'_>, views: &[&[u8]]) -> Result<Option<Vec<Affine3A>>, Error> {
+    let Some(a) = skin.inverse_bind_matrices() else {
+        return Ok(None);
+    };
+    let values = geometry::floats(&a, views, gltf::accessor::Dimensions::Mat4)?;
+    let matrices = values.as_chunks::<16>().0.iter();
+    let matrices = matrices.map(|m| Affine3A::from_mat4(Mat4::from_cols_array(m)));
+    Ok(Some(matrices.collect()))
 }
 
 #[derive(Default)]
@@ -111,6 +123,7 @@ struct Node {
     parent: Option<usize>,
     local: Transform,
     mesh: Option<usize>,
+    skin: Option<usize>,
 }
 
 #[derive(Default)]
@@ -172,6 +185,7 @@ pub(super) fn instantiate(
             parent,
             local,
             mesh: node.mesh().map(|m| m.index()),
+            skin: node.skin().map(|s| s.index()),
         });
         let Some(mesh) = node.mesh() else { continue };
         if meshes.contains_key(&mesh.index()) {
@@ -221,6 +235,36 @@ pub(super) fn instantiate(
         meshes.insert(mesh.index(), built);
     }
 
+    let mut skins = Vec::new();
+    for skin in model.skins() {
+        let joints: Vec<_> = skin.joints().map(|n| n.index()).collect();
+        let inverse_bind = match inverse_bind(&skin, &views)? {
+            Some(m) if m.len() >= joints.len() => m,
+            Some(_) => return Err(invalid("inverseBindMatrices sayısı")),
+            None => vec![Affine3A::IDENTITY; joints.len()],
+        };
+        skins.push((joints, inverse_bind));
+    }
+    for n in &order {
+        let (Some(mesh), Some(skin)) = (n.mesh, n.skin) else {
+            continue;
+        };
+        let count = skins[skin].0.len();
+        for &(g, _) in &meshes[&mesh].parts {
+            let g: &rustgen_core::Geometry = &geometries[g.0 as usize - scene.geometries().len()];
+            if g.skin.is_empty() {
+                let w = "JOINTS_0 ve WEIGHTS_0 eksik, iskelet uygulanmadı";
+                objects.warnings.push(w.into());
+            }
+            if g.skin
+                .iter()
+                .any(|v| v.joints.iter().any(|&j| usize::from(j) >= count))
+            {
+                return Err(invalid("Kemik dizini"));
+            }
+        }
+    }
+
     // Tek mesh binlerce düğümden kullanıldığında oluşacak çocukları da
     // sahneye yazmadan önce sınırla.
     let mut remaining = 1usize << 20;
@@ -248,28 +292,58 @@ pub(super) fn instantiate(
     scene.lights.extend(objects.lights);
     let root = scene.add_group(None, Transform::default());
     let mut nodes = vec![None; seen.len()];
+    let first_skin = scene.skins().len() as u32;
+    let ids: Vec<_> = skins
+        .iter()
+        .map(|_| {
+            scene.add_skin(Skin {
+                joints: Vec::new(),
+                inverse_bind: Vec::new(),
+            })
+        })
+        .collect();
     for n in order {
         let parent = n.parent.and_then(|i| nodes[i]).or(Some(root));
         let mesh = n.mesh.map(|i| &meshes[&i]);
+        let skin = |scene: &mut Scene, id, g: GeometryId| {
+            // Kemikler sonra gelebilir; iskelet bütün düğümler eklenince doldurulur.
+            if let Some(i) = n.skin
+                && !scene.geometries()[g.0 as usize].skin.is_empty()
+            {
+                let skin = SkinId(first_skin + i as u32);
+                scene.set_mesh_skin(id, Some(skin)).expect("canlı düğüm");
+            }
+        };
         let id = if let Some(m) = mesh
             && !m.group
             && let &[(g, mat)] = m.parts.as_slice()
         {
-            scene.add_mesh(parent, n.local, g, mat)
+            let id = scene.add_mesh(parent, n.local, g, mat);
+            skin(scene, id, g);
+            id
         } else {
             let id = scene.add_group(parent, n.local);
             if let Some(m) = mesh {
                 for &(g, mat) in &m.parts {
-                    scene.add_mesh(Some(id), Transform::default(), g, mat);
+                    let part = scene.add_mesh(Some(id), Transform::default(), g, mat);
+                    skin(scene, part, g);
                 }
             }
             id
         };
         nodes[n.index] = Some(id);
     }
+    for (&id, (joints, inverse_bind)) in ids.iter().zip(skins) {
+        let skin = Skin {
+            inverse_bind: inverse_bind[..joints.len()].to_vec(),
+            joints: joints.into_iter().map(|i| nodes[i]).collect(),
+        };
+        scene.set_skin(id, skin);
+    }
     Ok(Loaded {
         root,
         nodes,
+        skins: ids,
         node_names: model.nodes().map(|n| n.name().map(str::to_owned)).collect(),
         material_names,
         light_nodes: objects.light_nodes,

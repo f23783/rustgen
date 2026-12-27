@@ -1,10 +1,12 @@
 use rustgen_core::{Alpha, CAST, Material, MeshRef, NONE, Shading, Side};
 use wgpu::util::DrawIndexedIndirectArgs as Draw;
 
+pub const SKIN: usize = 1 << (usize::BITS - 2);
 pub const BLEND: usize = 1 << (usize::BITS - 1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Variant {
+    pub skin: bool,
     pub standard: bool,
     pub double: bool,
     pub blend: bool,
@@ -19,6 +21,7 @@ impl Variant {
     pub fn new(m: &Material) -> Self {
         let maps = m.maps();
         Self {
+            skin: false,
             standard: m.shading == Shading::Standard,
             double: m.side == Side::Double,
             blend: m.alpha == Alpha::Blend,
@@ -78,6 +81,12 @@ impl Layout {
             .filter(|v| v & BLEND == 0)
             .max()
             .map_or(0, |v| v + 1);
+        let offset = width;
+        let width = if meshes.iter().any(|m| m.visible > 1) {
+            2 * width
+        } else {
+            width
+        };
         let cells = width.saturating_mul(geometry_draws.len());
         // Use a fixed-depth radix table for sparse class × geometry products.
         // One root per geometry, one nibble per level. Neither path hashes nodes.
@@ -120,6 +129,9 @@ impl Layout {
                 self.node_batch.push(NONE);
                 continue;
             }
+            let skinned = mesh.visible > 1;
+            let key = if skinned { variant | SKIN } else { variant };
+            let variant = if skinned { variant + offset } else { variant };
             let group = if sparse {
                 let mut cell = self.table[geometry];
                 if cell == NONE {
@@ -142,7 +154,7 @@ impl Layout {
             if *group == NONE {
                 *group = self.draws.len() as u32;
                 self.draws.push(geometry_draws[geometry]);
-                self.variants.push(variant);
+                self.variants.push(key);
                 self.bases.push(0);
             }
             self.bases[*group as usize] += 1;

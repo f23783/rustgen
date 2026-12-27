@@ -1,4 +1,5 @@
 //! glTF 2.0 / GLB → `rustgen_core::Scene`.
+mod animation;
 mod geometry;
 mod material;
 mod parse;
@@ -6,7 +7,7 @@ mod scene;
 
 const IMAGE_LIMIT: usize = 256 << 20;
 
-use rustgen_core::{NodeId, PerspectiveCamera, Scene};
+use rustgen_core::{NodeId, PerspectiveCamera, Scene, SkinId, animation::Animation};
 
 #[derive(Debug)]
 pub enum Error {
@@ -38,6 +39,7 @@ pub struct Document {
     buffers: Vec<Vec<u8>>,
     images: Vec<EncodedImage>,
     transforms: Vec<material::ExtraTransforms>,
+    animations: Vec<Animation>,
     warnings: Vec<String>,
 }
 
@@ -61,6 +63,8 @@ pub struct Loaded {
     pub cameras: Vec<PerspectiveCamera>,
     /// `cameras` ile aynı sırada glTF düğümleri
     pub camera_nodes: Vec<usize>,
+    /// Her glTF iskeletinin sahnedeki numarası
+    pub skins: Vec<SkinId>,
     /// Yok sayılan her özellik için bir satır
     pub warnings: Vec<String>,
 }
@@ -72,6 +76,10 @@ impl Document {
         resolve: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
     ) -> Result<Self, Error> {
         parse::read(bytes, resolve)
+    }
+    /// Kanalların hedefi (`Track::target`) glTF düğüm numarasıdır; `Loaded::nodes` ile düğüme çevrilir.
+    pub fn animations(&self) -> &[Animation] {
+        &self.animations
     }
     pub fn images(&self) -> &[EncodedImage] {
         &self.images

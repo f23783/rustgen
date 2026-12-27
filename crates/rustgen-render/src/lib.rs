@@ -9,6 +9,7 @@ mod fullscreen;
 mod layout;
 mod pipeline;
 mod shadow;
+mod skin;
 mod textures;
 mod transparent;
 
@@ -191,7 +192,7 @@ impl Renderer {
         let b = &self.buffers.batches;
         encoder.copy_buffer_to_buffer(&b.reset, 0, &b.indirect, 0, bytes);
         let mut pass = encoder.begin_compute_pass(&gpu::ComputePassDescriptor::default());
-        pass.set_pipeline(&self.pipelines.cull);
+        pass.set_pipeline(self.pipelines.cull(&self.buffers));
         pass.set_bind_group(0, &self.bindings.cull, &[]);
         let (x, y) = dispatch_size(nodes);
         pass.dispatch_workgroups(x, y, 1);
@@ -246,6 +247,10 @@ impl Renderer {
             if let Some(id) = run.class.set {
                 pass.set_bind_group(1, &self.cache.textures.groups[id], &[]);
             }
+            if v.skin {
+                pass.set_bind_group(2, b.skin.as_ref().unwrap().draw.as_ref().unwrap(), &[]);
+                pass.set_vertex_buffer(2 + u32::from(v.ext), b.weights.as_ref().unwrap().slice(..));
+            }
             if v.ext {
                 pass.set_vertex_buffer(2, b.ext.as_ref().unwrap().slice(..));
             }
@@ -298,9 +303,19 @@ impl Renderer {
             &mut upload,
         );
         upload.rebind |= self.cache.has_shadows != self.shadows.is_some();
+        if self
+            .shadows
+            .as_ref()
+            .is_some_and(|s| s.skinned != self.buffers.skin.is_some())
+        {
+            self.shadows = None;
+            upload.rebind = true;
+        }
         if self.cache.has_shadows {
             self.shadows
-                .get_or_insert_with(|| shadow::Shadows::new(&self.device))
+                .get_or_insert_with(|| {
+                    shadow::Shadows::new(&self.device, self.buffers.skin.as_deref())
+                })
                 .sync(
                     scene,
                     &mut changes,
@@ -336,6 +351,7 @@ impl Renderer {
                 &self.device,
                 self.shadows.is_some(),
                 scene.environment.is_some(),
+                self.buffers.skin.as_deref(),
             );
             self.bindings = self.pipelines.bind(
                 &self.device,
@@ -374,6 +390,11 @@ impl Renderer {
         self.queue
             .write_buffer(&self.buffers.frame, 0, bytemuck::bytes_of(&frame));
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        if changes.world
+            && let Some(skin) = &self.buffers.skin
+        {
+            skin.run(&mut encoder);
+        }
         let (shadow_views, shadow_draws) = self.shadows.as_mut().map_or((0, 0), |s| {
             (s.render(scene, &mut encoder, &mut upload), s.draws())
         });

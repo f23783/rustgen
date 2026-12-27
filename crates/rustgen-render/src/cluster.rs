@@ -225,7 +225,15 @@ pub fn items(
     }
 
     let mut classes: Vec<ClassSlice> = Vec::new();
-    let mut class_of_key = vec![NONE; layout.variants.iter().max().map_or(0, |k| k + 1)];
+    let mut class_of_key = vec![
+        NONE;
+        layout
+            .variants
+            .iter()
+            .filter(|k| **k & crate::layout::SKIN == 0)
+            .max()
+            .map_or(0, |k| k + 1)
+    ];
     let mut class = vec![0; groups];
     let mut cursor = vec![0usize; groups];
     let mut index = vec![0u32; groups];

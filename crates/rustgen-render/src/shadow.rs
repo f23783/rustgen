@@ -21,6 +21,7 @@ struct Recording {
 }
 
 pub struct Shadows {
+    pub skinned: bool,
     pub sampling: Sampling,
     casters: Casters,
     pipelines: CastPipelines,
@@ -35,15 +36,16 @@ pub struct Shadows {
 }
 
 impl Shadows {
-    pub fn new(device: &gpu::Device) -> Self {
+    pub fn new(device: &gpu::Device, skin: Option<&crate::skin::Gpu>) -> Self {
         let stride = (size_of::<Frame>() as u64).next_multiple_of(u64::from(
             device.limits().min_uniform_buffer_offset_alignment,
         ));
         Self {
+            skinned: skin.is_some(),
             sampling: Sampling::new(device),
             casters: Casters::new(),
-            pipelines: CastPipelines::new(device),
-            cull: crate::pipeline::cull_pipeline(device, "cull_shadow"),
+            pipelines: CastPipelines::new(device, skin),
+            cull: crate::pipeline::cull_pipeline(device, "cull_shadow", skin.is_some()),
             batches: Batches::new(device),
             frames: create_buffer(
                 device,
@@ -121,7 +123,7 @@ impl Shadows {
     fn record(&mut self, device: &gpu::Device, cache: &SceneCache, b: &Buffers, p: &Pipelines) {
         let commands = self
             .pipelines
-            .commands(device, &p.maps, &self.casters, cache);
+            .commands(device, &p.maps, &self.casters, cache, b);
         let batches = &self.batches;
         let mut resources = vec![
             self.frames.clone(),

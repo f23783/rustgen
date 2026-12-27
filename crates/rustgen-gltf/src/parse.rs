@@ -1,4 +1,6 @@
-use crate::{Document, EncodedImage, Error, geometry, invalid, material::ExtraTransforms};
+use crate::{
+    Document, EncodedImage, Error, animation, geometry, invalid, material::ExtraTransforms,
+};
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
@@ -236,11 +238,11 @@ pub(super) fn read(bytes: &[u8], resolve: &mut Resolver<'_>) -> Result<Document,
         .flatten()
         .map(ExtraTransforms::read)
         .collect::<Result<_, _>>()?;
-    // Animasyonlar yok sayılır; KHR_animation_pointer gibi yeni biçimleri dosyayı geçersiz kılmasın.
-    let animated = raw
+    // Ayrı okunur: KHR_animation_pointer gibi yeni hedefler bütün dosyayı geçersiz kılmasın.
+    let animations = raw
         .as_object_mut()
         .and_then(|o| o.remove("animations"))
-        .is_some_and(|a| a.as_array().is_some_and(|a| !a.is_empty()));
+        .unwrap_or_default();
     let mut root: json::Root = json::deserialize::from_value(raw).map_err(invalid)?;
     if let Some(lights) = root
         .extensions
@@ -262,12 +264,6 @@ pub(super) fn read(bytes: &[u8], resolve: &mut Resolver<'_>) -> Result<Document,
         .filter(|s| !supported(s))
         .map(|s| format!("Desteklenmeyen eklenti: {s}"))
         .collect();
-    if animated {
-        warnings.push("Animasyonlar (animation) atlandı".into());
-    }
-    if !root.skins.is_empty() {
-        warnings.push("Skin atlandı, bağlama duruşu kullanıldı".into());
-    }
     let model = gltf::Document::from_json_without_validation(root);
     let mut bin = glb.and_then(|g| g.bin);
     let mut buffers = Vec::new();
@@ -288,6 +284,7 @@ pub(super) fn read(bytes: &[u8], resolve: &mut Resolver<'_>) -> Result<Document,
     for a in model.accessors() {
         geometry::validate(&a, &views)?;
     }
+    let animations = animation::read(&animations, &model, &views, &mut warnings)?;
     let mut images = Vec::new();
     let mut remaining = crate::IMAGE_LIMIT;
     for image in &model.as_json().images {
@@ -309,6 +306,7 @@ pub(super) fn read(bytes: &[u8], resolve: &mut Resolver<'_>) -> Result<Document,
         buffers,
         images,
         transforms,
+        animations,
         warnings,
     })
 }

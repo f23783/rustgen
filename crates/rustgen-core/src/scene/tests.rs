@@ -455,3 +455,70 @@ fn replace_resources_and_mesh() {
     s.remove(id).unwrap();
     assert_eq!(s.set_mesh(id, g, MaterialId(0)), Err(SceneError::StaleNode));
 }
+
+#[test]
+fn skin_handles_survive_reordering_and_slot_reuse() {
+    assert_eq!(size_of::<MeshRef>(), 16);
+    let mut s = Scene::new();
+    let mut random = Random(42);
+    let mut meshes = Vec::new();
+    for i in 0..80 {
+        let mesh = s.add_mesh(None, random.transform(), GeometryId(i), MaterialId(0));
+        let joint = s.add_group(None, random.transform());
+        let skin = s.add_skin(Skin {
+            joints: vec![Some(joint), None],
+            inverse_bind: vec![Affine3A::IDENTITY; 2],
+        });
+        let version = s.structure_version();
+        s.set_mesh_skin(mesh, Some(skin)).unwrap();
+        assert_eq!(s.structure_version(), version + 1);
+        s.set_shadow(mesh, true, true).unwrap();
+        s.set_mesh(mesh, GeometryId(1), MaterialId(2)).unwrap();
+        meshes.push((mesh, joint, skin));
+    }
+    assert_eq!(s.skin_version(), 80);
+    for _ in 0..60 {
+        let i = random.pick(meshes.len());
+        let (mesh, joint, _) = meshes[i];
+        let parent = s.add_group(None, random.transform());
+        s.set_parent(mesh, Some(parent)).unwrap();
+        if s.contains(joint) {
+            s.set_parent(joint, Some(parent)).unwrap();
+        }
+        let j = random.pick(meshes.len());
+        let (removed, bone, _) = meshes[j];
+        if random.pick(2) == 0 && s.contains(bone) {
+            s.remove(bone).unwrap();
+            let new = s.add_group(None, random.transform());
+            assert_eq!(new.index(), bone.index());
+            assert!(!s.contains(bone));
+        } else {
+            s.remove(removed).unwrap();
+            meshes.swap_remove(j);
+            assert_eq!(s.mesh_skin(removed), None);
+            assert_eq!(s.set_mesh_skin(removed, None), Err(SceneError::StaleNode));
+        }
+        s.update();
+        for &(mesh, joint, skin) in &meshes {
+            assert_eq!(s.mesh_skin(mesh), Some(skin));
+            assert_eq!(
+                s.mesh_refs()[s.slot(mesh).unwrap()].flags & 3,
+                CAST | RECEIVE
+            );
+            assert_eq!(s.skins()[skin.0 as usize].joints, [Some(joint), None]);
+        }
+    }
+    let (mesh, _, id) = meshes[0];
+    s.set_skin(
+        id,
+        Skin {
+            joints: vec![],
+            inverse_bind: vec![],
+        },
+    );
+    assert_eq!(s.skin_version(), 81);
+    assert_eq!(s.mesh_skin(mesh), Some(id));
+    s.set_mesh_skin(mesh, None).unwrap();
+    assert_eq!(s.mesh_skin(mesh), None);
+    assert_eq!(s.mesh_refs()[s.slot(mesh).unwrap()].flags, CAST | RECEIVE);
+}

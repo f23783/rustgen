@@ -1,6 +1,6 @@
 {
   "name": "rustgen",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "three.js'in sahne API'si, Rust'ta yazılmış GPU yönetimli bir çiziciyle.",
   "license": "MIT",

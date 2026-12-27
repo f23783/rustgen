@@ -3,20 +3,69 @@ use crate::{Gpu, err};
 use rustgen_core::{
     Alpha, Backdrop, Environment, EnvironmentId, EnvironmentMap, Filter, Geometry, GeometryId,
     Light, Map, Material, MaterialId, NONE, NodeId, PerspectiveCamera, Sampler, Scene, Shading,
-    Shadow, Side, Texture, TextureId, ToneMapping, Transform, Vertex, VertexExt, Wrap,
+    Shadow, Side, Skin, SkinId, Texture, TextureId, ToneMapping, Transform, Vertex, VertexExt,
+    VertexSkin, Wrap,
+    animation::{ActionId, Animation, Channel, Clip, Interpolation, Layer, Mixer, Source, Track},
     environment::half,
-    glam::{Quat, Vec3},
+    glam::{Affine3A, Mat4, Quat, Vec3, Vec4},
+    trig::sin_cos,
 };
 use rustgen_render::FrameStats;
-use std::sync::Arc;
+use std::{cell::Cell, sync::Arc};
 use wasm_bindgen::prelude::*;
 
 const ADD: usize = 15;
 const MOVE: usize = 11;
 const MATERIAL: usize = 56;
 const LIGHT: usize = 22;
+const LAYER: usize = 8;
 /// Ebeveyn aynı partideki bir düğümdür; kalan bitler sırası.
 const BATCH: u32 = 1 << 31;
+
+thread_local! {
+    static STAGE: Cell<Vec<u32>> = const { Cell::new(Vec::new()) };
+    /// Tek düğümün okunan değerleri. `STAGE` doldurulurken de okunabilsin diye ayrıdır.
+    static VALUES: Cell<[[f32; 4]; 3]> = const { Cell::new([[0.0; 4]; 3]) };
+}
+/// JS ile ortak ara bellek. Çağrı süresince alınır, bitince yerine konur; adresi değişmez.
+struct Stage(Vec<u32>);
+impl Stage {
+    fn take() -> Self {
+        Self(STAGE.take())
+    }
+}
+impl Drop for Stage {
+    fn drop(&mut self) {
+        STAGE.set(std::mem::take(&mut self.0));
+    }
+}
+impl std::ops::Deref for Stage {
+    type Target = Vec<u32>;
+    fn deref(&self) -> &Vec<u32> {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for Stage {
+    fn deref_mut(&mut self) -> &mut Vec<u32> {
+        &mut self.0
+    }
+}
+
+/// Ara belleğin adresi; en az `words` sözcük. İçindekiler korunur.
+#[wasm_bindgen]
+pub fn reserve(words: usize) -> usize {
+    let mut stage = Stage::take();
+    if stage.len() < words {
+        stage.resize(words, 0);
+    }
+    stage.as_ptr() as usize
+}
+
+/// `NativeMixer::read`'in yazdığı 12 sayının adresi; hiç değişmez.
+#[wasm_bindgen]
+pub fn values_address() -> usize {
+    VALUES.with(Cell::as_ptr) as usize
+}
 
 fn vec3(w: &[u32]) -> Vec3 {
     Vec3::new(
@@ -24,28 +73,6 @@ fn vec3(w: &[u32]) -> Vec3 {
         f32::from_bits(w[1]),
         f32::from_bits(w[2]),
     )
-}
-
-/// Dört açının sinüs ve kosinüsü (cephes çokterimlileri, |x| < 1000 için ~1 ulp). Dalsız: derleyici SIMD'ye çevirir.
-fn sin_cos(x: [f32; 4]) -> ([f32; 4], [f32; 4]) {
-    use std::f32::consts::FRAC_2_PI;
-    let (mut sin, mut cos) = ([0.0; 4], [0.0; 4]);
-    for i in 0..4 {
-        // Çeyrek tur sayısı: 1,5·2²³ eklemek en yakın tam sayıya yuvarlar.
-        let rounded = x[i] * FRAC_2_PI + 12_582_912.0;
-        let quarter = rounded.to_bits();
-        let q = rounded - 12_582_912.0;
-        let r = ((x[i] - q * 1.570_312_5) - q * 4.837_513e-4) - q * 7.549_79e-8;
-        let r2 = r * r;
-        let s = ((-1.951_529_6e-4 * r2 + 8.332_161e-3) * r2 - 1.666_665_5e-1) * r2 * r + r;
-        let c = ((2.443_315_7e-5 * r2 - 1.388_731_6e-3) * r2 + 4.166_664_6e-2) * r2 * r2 - 0.5 * r2
-            + 1.0;
-        let odd = (quarter & 1).wrapping_neg();
-        let (s, c) = (s.to_bits(), c.to_bits());
-        sin[i] = f32::from_bits((s & !odd | c & odd) ^ (quarter & 2) << 30);
-        cos[i] = f32::from_bits((c & !odd | s & odd) ^ (quarter.wrapping_add(1) & 2) << 30);
-    }
-    (sin, cos)
 }
 
 /// `kind`: 0 dördey, 1–6 three.js Euler sırası (`ORDERS`). Formüller three.js `Quaternion.setFromEuler`.
@@ -107,6 +134,15 @@ impl NativeGeometry {
     }
     pub fn tangent(&self) -> Vec<f32> {
         self.0.ext.iter().flat_map(|v| v.tangent).collect()
+    }
+    pub fn skinned(&self) -> bool {
+        !self.0.skin.is_empty()
+    }
+    pub fn joints(&self) -> Vec<u16> {
+        self.0.skin.iter().flat_map(|v| v.joints).collect()
+    }
+    pub fn weights(&self) -> Vec<f32> {
+        self.0.skin.iter().flat_map(|v| v.weights).collect()
     }
     pub fn index(&self) -> Vec<u32> {
         self.0.indices.clone()
@@ -332,7 +368,6 @@ pub struct NativeScene {
     scene: Scene,
     /// JS'in bildiği numara (`NodeId::index`) → tutamaç
     nodes: Vec<Option<NodeId>>,
-    stage: Vec<u32>,
 }
 
 impl NativeScene {
@@ -367,22 +402,15 @@ impl NativeScene {
         Self::default()
     }
 
-    /// Ara belleğin adresi; en az `words` sözcük. İçindekiler korunur.
-    pub fn reserve(&mut self, words: usize) -> usize {
-        if self.stage.len() < words {
-            self.stage.resize(words, 0);
-        }
-        self.stage.as_ptr() as usize
-    }
-
     /// Kayıt: ebeveyn, geometri, malzeme, bayraklar, dönüş türü, konum, dönüş, ölçek. Yeni numaraları başa yazar.
     pub fn add(&mut self, count: usize) -> Result<(), JsError> {
+        let mut stage = Stage::take();
         for i in 0..count {
-            let w: [u32; ADD] = self.stage[i * ADD..][..ADD].try_into().unwrap();
+            let w: [u32; ADD] = stage[i * ADD..][..ADD].try_into().unwrap();
             let parent = match w[0] {
                 NONE => None,
                 // Daha önceki kayıtların numarası, okunmuş alanın üstüne yazılmıştır.
-                p if p & BATCH != 0 => Some(self.node(self.stage[(p & !BATCH) as usize])?),
+                p if p & BATCH != 0 => Some(self.node(stage[(p & !BATCH) as usize])?),
                 p => Some(self.node(p)?),
             };
             let id = self.scene.add_mesh(
@@ -396,7 +424,7 @@ impl NativeScene {
                 self.nodes.resize(index as usize + 1, None);
             }
             self.nodes[index as usize] = Some(id);
-            self.stage[i] = index;
+            stage[i] = index;
             self.flags(id, w[3])?;
         }
         Ok(())
@@ -412,12 +440,13 @@ impl NativeScene {
 
     /// Alt ağaçlarıyla siler; silinen numaraları ara belleğe yazar, sayısını döndürür.
     pub fn remove(&mut self, count: usize) -> Result<usize, JsError> {
-        let ids = self.stage[..count]
+        let mut stage = Stage::take();
+        let ids = stage[..count]
             .iter()
             .map(|&id| self.node(id))
             .collect::<Result<Vec<_>, _>>()?;
-        self.stage.clear();
-        let (nodes, stage) = (&mut self.nodes, &mut self.stage);
+        stage.clear();
+        let nodes = &mut self.nodes;
         self.scene
             .remove_many(&ids, |id| {
                 nodes[id.index() as usize] = None;
@@ -427,7 +456,8 @@ impl NativeScene {
     }
 
     pub fn set_parents(&mut self, count: usize) -> Result<(), JsError> {
-        let moves = self.stage[..count * 2]
+        let stage = Stage::take();
+        let moves = stage[..count * 2]
             .as_chunks::<2>()
             .0
             .iter()
@@ -442,8 +472,9 @@ impl NativeScene {
     }
 
     pub fn set_meshes(&mut self, count: usize) -> Result<(), JsError> {
+        let stage = Stage::take();
         for i in 0..count {
-            let [id, g, m] = self.stage[i * 3..][..3].try_into().unwrap();
+            let [id, g, m] = stage[i * 3..][..3].try_into().unwrap();
             let id = self.node(id)?;
             self.scene
                 .set_mesh(id, GeometryId(g), MaterialId(m))
@@ -453,8 +484,9 @@ impl NativeScene {
     }
 
     pub fn set_flags(&mut self, count: usize) -> Result<(), JsError> {
+        let stage = Stage::take();
         for i in 0..count {
-            let [id, flags] = self.stage[i * 2..][..2].try_into().unwrap();
+            let [id, flags] = stage[i * 2..][..2].try_into().unwrap();
             let id = self.node(id)?;
             self.flags(id, flags)?;
         }
@@ -462,7 +494,8 @@ impl NativeScene {
     }
 
     pub fn set_transforms(&mut self, count: usize) -> Result<(), JsError> {
-        for w in self.stage[..count * MOVE].as_chunks::<MOVE>().0.iter() {
+        let stage = Stage::take();
+        for w in stage[..count * MOVE].as_chunks::<MOVE>().0.iter() {
             let id = self.node(w[0] & 0x0fff_ffff)?;
             *self.scene.transform_mut(id) = transform(w[0] >> 28, &w[1..]);
         }
@@ -470,12 +503,9 @@ impl NativeScene {
     }
 
     pub fn set_materials(&mut self, count: usize) {
+        let stage = Stage::take();
         // Yeni numaralar sırayla verilir ama kirli listesi onları karışık getirebilir.
-        for w in self.stage[..count * MATERIAL]
-            .as_chunks::<MATERIAL>()
-            .0
-            .iter()
-        {
+        for w in stage[..count * MATERIAL].as_chunks::<MATERIAL>().0.iter() {
             while self.scene.materials().len() <= w[0] as usize {
                 self.scene.add_material(Material::standard(Vec3::ONE));
             }
@@ -484,9 +514,10 @@ impl NativeScene {
     }
 
     pub fn set_lights(&mut self, count: usize) {
+        let stage = Stage::take();
         self.scene.lights.clear();
         self.scene.lights.extend(
-            self.stage[..count * LIGHT]
+            stage[..count * LIGHT]
                 .as_chunks::<LIGHT>()
                 .0
                 .iter()
@@ -504,6 +535,8 @@ impl NativeScene {
         uv1: Option<Vec<f32>>,
         color: Option<Vec<f32>>,
         tangent: Option<Vec<f32>>,
+        joints: Option<Vec<f32>>,
+        weights: Option<Vec<f32>>,
         index: Option<Vec<u32>>,
     ) -> Result<(), JsError> {
         let count = position.len() / 3;
@@ -516,6 +549,8 @@ impl NativeScene {
             (&uv1, 2),
             (&color, 4),
             (&tangent, 4),
+            (&joints, 4),
+            (&weights, 4),
         ]
         .iter()
         .any(|&(v, size)| short(v, size))
@@ -544,6 +579,10 @@ impl NativeScene {
         if indices.iter().any(|&i| i >= count) {
             return Err(JsError::new("indeks köşe sayısını aşıyor"));
         }
+        let joint = |j: &f32| (0.0..=65535.0).contains(j);
+        if joints.as_ref().is_some_and(|v| !v.iter().all(joint)) {
+            return Err(JsError::new("kemik sırası 0 ile 65535 arasında olmalı"));
+        }
         let mut geometry = Geometry::new(vertices, indices);
         if uv1.is_some() || color.is_some() || tangent.is_some() {
             geometry.ext = (0..count as usize)
@@ -554,8 +593,43 @@ impl NativeScene {
                 })
                 .collect();
         }
+        if joints.is_some() && weights.is_some() {
+            geometry.skin = (0..count as usize)
+                .map(|i| VertexSkin {
+                    joints: at(&joints, i, [0.0; 4]).map(|j| j as u16),
+                    weights: at(&weights, i, [0.0; 4]),
+                })
+                .collect();
+        }
         self.put_geometry(id, Arc::new(geometry));
         Ok(())
+    }
+    /// `joints`: düğüm numaraları, `NONE` boş kemik. `inverse`: kemik başına 16 sayı, sütun öncelikli.
+    pub fn set_skin(&mut self, id: u32, joints: &[u32], inverse: &[f32]) {
+        let skin = Skin {
+            joints: joints.iter().map(|&j| self.node(j).ok()).collect(),
+            inverse_bind: inverse.as_chunks::<16>().0.iter().map(affine).collect(),
+        };
+        while self.scene.skins().len() <= id as usize {
+            self.scene.add_skin(Skin {
+                joints: Vec::new(),
+                inverse_bind: Vec::new(),
+            });
+        }
+        self.scene.set_skin(SkinId(id), skin);
+    }
+    pub fn set_mesh_skin(&mut self, id: u32, skin: u32) -> Result<(), JsError> {
+        let id = self.node(id)?;
+        self.scene
+            .set_mesh_skin(id, (skin != NONE).then_some(SkinId(skin)))
+            .map_err(|e| JsError::new(&format!("{e:?}")))
+    }
+    /// Karıştırıcının `since` numaralı hesaptan sonra değişen değerlerini yazar. `nodes`: hedef başına düğüm numarası ya da `NONE`.
+    pub fn apply_mixer(&mut self, mixer: &NativeMixer, nodes: &[u32], since: u32) {
+        let known = &self.nodes;
+        mixer.mixer.apply(&mut self.scene, since, |target| {
+            *known.get(*nodes.get(target as usize)? as usize)?
+        });
     }
     pub fn share_geometry(&mut self, id: u32, geometry: &NativeGeometry) {
         self.put_geometry(id, geometry.0.clone());
@@ -702,6 +776,132 @@ impl NativeScene {
     }
 }
 
+fn affine(m: &[f32; 16]) -> Affine3A {
+    Affine3A::from_mat4(Mat4::from_cols_array(m))
+}
+
+const CHANNELS: [Channel; 3] = [Channel::Position, Channel::Rotation, Channel::Scale];
+const INTERPOLATIONS: [Interpolation; 3] = [
+    Interpolation::Step,
+    Interpolation::Linear,
+    Interpolation::CubicSpline,
+];
+
+/// Derlenmiş klip; onu oynatan bütün karıştırıcılar paylaşır.
+#[wasm_bindgen]
+pub struct NativeClip(Arc<Clip>);
+
+#[wasm_bindgen]
+impl NativeClip {
+    /// Kanal başına `channels`: `CHANNELS`, `interpolations`: `INTERPOLATIONS` sırası.
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        channels: &[u32],
+        interpolations: &[u32],
+        times: Vec<js_sys::Float32Array>,
+        values: Vec<js_sys::Float32Array>,
+    ) -> Result<NativeClip, JsError> {
+        // Ortak zaman dizisi JS'te de aynı nesnedir.
+        let mut shared: Vec<(js_sys::Float32Array, Arc<[f32]>)> = Vec::new();
+        let mut tracks = Vec::with_capacity(channels.len());
+        for (i, (&c, &k)) in channels.iter().zip(interpolations).enumerate() {
+            let known = shared
+                .iter()
+                .rev()
+                .take(4)
+                .find(|(a, _)| js_sys::Object::is(a, &times[i]));
+            let time = known.map(|(_, t)| t.clone()).unwrap_or_else(|| {
+                let t: Arc<[f32]> = times[i].to_vec().into();
+                shared.push((times[i].clone(), t.clone()));
+                t
+            });
+            tracks.push(Track {
+                target: i as u32,
+                channel: CHANNELS[c as usize],
+                interpolation: INTERPOLATIONS[k as usize],
+                times: time,
+                values: values[i].to_vec().into(),
+            });
+        }
+        let clip = Clip::new(&tracks).map_err(|e| JsError::new(&format!("klip: {e:?}")))?;
+        Ok(Self(Arc::new(clip)))
+    }
+}
+
+/// `js/src/animation.js`'teki `AnimationMixer`'ın hesap kısmı.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct NativeMixer {
+    mixer: Mixer,
+    /// Hedef başına konum, dönüş ve ölçek bağı ya da `NONE`
+    targets: Vec<[u32; 3]>,
+}
+
+#[wasm_bindgen]
+impl NativeMixer {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn bind(&mut self, target: usize, channel: usize) -> u32 {
+        if self.targets.len() <= target {
+            self.targets.resize(target + 1, [NONE; 3]);
+        }
+        let binding = self.mixer.bind(target as u32, CHANNELS[channel]);
+        self.targets[target][channel] = binding;
+        binding
+    }
+    /// Kayıt: bağ, özgün değer (4). Bağlar hesaba girmeye başlar.
+    pub fn start(&mut self, count: usize) {
+        for w in Stage::take()[..count * 5].as_chunks::<5>().0 {
+            let v = [w[1], w[2], w[3], w[4]].map(f32::from_bits);
+            self.mixer.set_live(w[0], Some(Vec4::from_array(v)));
+        }
+    }
+    /// Bağı hesaptan çıkarır.
+    pub fn stop(&mut self, binding: u32) {
+        self.mixer.set_live(binding, None);
+    }
+    pub fn add_action(&mut self, clip: &NativeClip, bindings: Vec<u32>) -> u32 {
+        self.mixer.add_action(clip.0.clone(), bindings).0
+    }
+    pub fn remove_action(&mut self, id: u32) {
+        self.mixer.remove_action(ActionId(id));
+    }
+    /// Kayıt: eylem ya da `NONE`, ek mi, ağırlık; eylemde klip anı iki f32'nin toplamı, değilse bağ ve değeri (4). Hesabın numarasını döndürür.
+    pub fn evaluate(&mut self, count: usize) -> u32 {
+        let stage = Stage::take();
+        let layers = stage[..count * LAYER].as_chunks::<LAYER>().0.iter();
+        let layers = layers.map(|w| {
+            let f = |i: usize| f32::from_bits(w[i]);
+            Layer {
+                source: if w[0] == NONE {
+                    Source::Value(w[3], Vec4::new(f(4), f(5), f(6), f(7)))
+                } else {
+                    Source::Clip(ActionId(w[0]), f64::from(f(3)) + f64::from(f(4)))
+                },
+                weight: f(2),
+                additive: w[1] != 0,
+            }
+        });
+        self.mixer.evaluate(&layers.collect::<Vec<_>>());
+        self.mixer.epoch()
+    }
+    /// Hedefin değerlerini `values_address`'e yazar: konum, dönüş, ölçek (4'er sayı). `since`'ten sonra değişenlerin bitlerini döndürür.
+    pub fn read(&self, target: usize, since: u32) -> u32 {
+        let mut mask = 0;
+        let mut values = [[0.0; 4]; 3];
+        for (i, &binding) in self.targets[target].iter().enumerate() {
+            if binding != NONE && self.mixer.changed(binding, since) {
+                values[i] = self.mixer.value(binding).to_array();
+                mask |= 1 << i;
+            }
+        }
+        VALUES.set(values);
+        mask
+    }
+}
+
 #[wasm_bindgen]
 pub struct NativeRenderer {
     gpu: Gpu,
@@ -769,6 +969,7 @@ fn gltf(e: rustgen_gltf::Error) -> JsError {
 #[wasm_bindgen]
 pub struct GltfAsset {
     scene: Scene,
+    animations: Vec<Animation>,
     loaded: rustgen_gltf::Loaded,
     nodes: Vec<NodeId>,
 }
@@ -798,12 +999,13 @@ impl GltfAsset {
         let nodes = scene.nodes().collect();
         Ok(Self {
             scene,
+            animations: document.animations().to_vec(),
             loaded,
             nodes,
         })
     }
 
-    /// Düğüm başına 14 sözcük: ebeveynin sırası, geometri, malzeme, glTF düğümü, konum, dönüş, ölçek. Ebeveyn önce gelir; ilki köktür.
+    /// Düğüm başına 15 sözcük: ebeveynin sırası, geometri, malzeme, glTF düğümü, iskelet, dönüş, konum, ölçek. Ebeveyn önce gelir; ilki köktür.
     pub fn nodes(&self) -> Vec<u32> {
         let mut slot = vec![NONE; self.nodes.len()];
         let mut source = vec![NONE; self.nodes.len()];
@@ -815,7 +1017,7 @@ impl GltfAsset {
                 source[slot[id.index() as usize] as usize] = i as u32;
             }
         }
-        let mut out = Vec::with_capacity(self.nodes.len() * 14);
+        let mut out = Vec::with_capacity(self.nodes.len() * 15);
         for (i, (&id, mesh)) in self.nodes.iter().zip(self.scene.mesh_refs()).enumerate() {
             let parent = self.scene.parent(id);
             out.extend([
@@ -823,6 +1025,7 @@ impl GltfAsset {
                 mesh.geometry,
                 mesh.material,
                 source[i],
+                self.scene.mesh_skin(id).map_or(NONE, |s| s.0),
             ]);
             let t = self.scene.transform(id);
             let values = [t.position.to_array(), t.scale.to_array()];
@@ -830,6 +1033,47 @@ impl GltfAsset {
             out.extend(values.as_flattened().iter().map(|v| v.to_bits()));
         }
         out
+    }
+    pub fn skin_count(&self) -> usize {
+        self.scene.skins().len()
+    }
+    /// Kemiklerin glTF düğüm numaraları; etkin sahnede olmayan `NONE`.
+    pub fn joints(&self, skin: usize) -> Vec<u32> {
+        let nodes = self.loaded.nodes.iter().enumerate();
+        let source: std::collections::HashMap<_, _> = nodes
+            .filter_map(|(i, id)| Some((id.as_ref()?, i as u32)))
+            .collect();
+        let joints = self.scene.skins()[skin].joints.iter();
+        let find = |id: &Option<NodeId>| source.get(id.as_ref()?).copied();
+        joints.map(|id| find(id).unwrap_or(NONE)).collect()
+    }
+    /// Kemik başına 16 sayı, sütun öncelikli.
+    pub fn inverse_bind(&self, skin: usize) -> Vec<f32> {
+        let m = self.scene.skins()[skin].inverse_bind.iter();
+        m.flat_map(|&m| Mat4::from(m).to_cols_array()).collect()
+    }
+    pub fn animation_count(&self) -> usize {
+        self.animations.len()
+    }
+    pub fn animation_name(&self, i: usize) -> Option<String> {
+        self.animations[i].name.clone()
+    }
+    /// Kanal başına: glTF düğümü, özellik, ara değer türü, aynı zaman dizisini ilk kullanan kanal.
+    pub fn animation_tracks(&self, i: usize) -> Vec<u32> {
+        let tracks = &self.animations[i].tracks;
+        let mut out = Vec::with_capacity(tracks.len() * 4);
+        let mut first = std::collections::HashMap::new();
+        for (i, t) in tracks.iter().enumerate() {
+            let owner = *first.entry(t.times.as_ptr()).or_insert(i as u32);
+            out.extend([t.target, t.channel as u32, t.interpolation as u32, owner]);
+        }
+        out
+    }
+    pub fn track_times(&self, animation: usize, track: usize) -> Vec<f32> {
+        self.animations[animation].tracks[track].times.to_vec()
+    }
+    pub fn track_values(&self, animation: usize, track: usize) -> Vec<f32> {
+        self.animations[animation].tracks[track].values.to_vec()
     }
     pub fn node_name(&self, gltf_node: usize) -> Option<String> {
         self.loaded.node_names[gltf_node].clone()

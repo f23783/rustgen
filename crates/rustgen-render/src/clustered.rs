@@ -80,7 +80,7 @@ impl Shared {
             ext: None,
             triangles: storage("cluster triangles", Usage::empty()),
             indices: storage("cluster indices", Usage::INDEX),
-            cull: cull_pipeline(device, "cull_clusters"),
+            cull: cull_pipeline(device, "cull_clusters", false),
             layout: device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
                 label: Some("cluster vertices"),
                 entries: &entries,
@@ -222,12 +222,15 @@ impl State {
             .enumerate()
             .map(|(i, &base)| layout.bases.get(i + 1).copied().unwrap_or(layout.instances) - base)
             .collect();
-        let chosen = if mode == Clustering::Always {
+        let mut chosen = if mode == Clustering::Always {
             vec![true; n]
         } else {
             let triangles: Vec<_> = layout.draws.iter().map(|d| d.index_count / 3).collect();
             cluster::select(&counts, &triangles)
         };
+        for (pick, key) in chosen.iter_mut().zip(&layout.variants) {
+            *pick &= key & crate::layout::SKIN == 0;
+        }
         if !chosen.contains(&true) {
             return true;
         }

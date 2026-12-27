@@ -36,11 +36,19 @@ fn compact(id: vec3u, groups: vec3u, draw_base: u32, visible_base: u32) {
 }
 
 fn in_view(slot: u32) -> bool {
+    // @skin let posed = meshes[slot].visible;
+    // @skin if posed > 1u { return intersects(geometries[posed - 2u]); }
     let sphere = geometries[meshes[slot].geometry];
     let w = worlds[slot];
     let center = transform(w, sphere.xyz);
     let scale2 = w.x.xyz*w.x.xyz + w.y.xyz*w.y.xyz + w.z.xyz*w.z.xyz;
     let radius = sphere.w * sqrt(max(scale2.x, max(scale2.y, scale2.z)));
+    return intersects(vec4f(center,radius));
+}
+
+fn intersects(sphere: vec4f) -> bool {
+    let center = sphere.xyz;
+    let radius = sphere.w;
     for (var i = 0u; i < 6u; i++) {
         let plane = frame.planes[i];
         if dot(plane.xyz, center) + plane.w < -radius { return false; }
