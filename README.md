@@ -62,7 +62,7 @@ three.js'in ölçüm sayfası olduğu gibi, yalnız modül farklı: animasyon d�
 | her karede 200 nesne siliniyor, 200 ekleniyor | **3,2 / 12–13** | – | – | 60–65 / 67–68 | – |
 | 2000 farklı geometri dönüyor | **0,41** / 1,9–2,2 | 0,41 / 2,0 | 0,62–0,66 / **1,3–1,4** | 5,3–5,6 / 8,2–8,4 | – |
 
-JS'ten sürmenin bedeli yalnız kıpırdayan nesne başınadır, ~50 ns: yazma, aktarma, Euler → dördey.
+JS'ten sürmenin bedeli yalnız kıpırdayan nesne başınadır, ~50 ns: yazma, aktarma, Euler → dördey. v0.8'de aynı makinede dönüşümlü ölçüm: dönme 5,5–5,7 (v0.7: 5,5), 200 ekle/çıkar 3,5 (v0.7: 3,3), yalnız kamera aynı.
 
 ![10.000 ayrı mesh, JavaScript'ten sürülüyor](docs/gorsel/js.png)
 
@@ -71,12 +71,12 @@ Her biri kendi iskeleti (42 kemik), kendi `AnimationMixer`'ı ve kendi hızı ol
 
 | Sahne | rustgen, JS'ten | three.js WebGL | three.js WebGPU |
 |---|---|---|---|
-| 500 karakter oynuyor | **3,3 / 7,3–7,8** | 36–38 / 41–43 | 47 / 54 |
-| oynuyor, güneş gölgeli | **5,6–5,7 / 10,4** | 54 / 75 | 70 / 74 |
-| kemikler duruyor, yalnız kamera | **3,1 / 3,7** | 32 / 43 | – |
-| 10 karakter oynuyor | **0,35** / 3,5 | 0,88 / **2,1** | – |
+| 500 karakter oynuyor | **2,1–2,2 / 5,2–5,7** | 26–32 / 30–34 | 32–35 / 34–37 |
+| oynuyor, güneş gölgeli | **3,2–3,3 / 6,5** | 31–35 / 58–59 | 41–48 / 45–55 |
+| kemikler duruyor, yalnız kamera | **2,0 / 2,2–2,3** | 20–21 / 29–31 | 31 / 34 |
+| 10 karakter oynuyor | **0,13** / 1,8–2,0 | 0,30–0,37 / **1,1–1,2** | 0,53 / 1,8 |
 
-Ölçerken aynı GPU'da bir oyun açıktı; bütün motorlar aynı koşulda, dönüşümlü ölçüldü. Oranlar koşudan koşuya tutarlı, boş makinede mutlak süreler farklı olabilir.
+İki tur, ikincisi ters sırayla (`bench/results/v08-temiz.jsonl`); tek değerli WebGPU hücreleri tek koşu. `v08-animasyon.jsonl` aynı GPU'da oyun açıkken alındı, süreleri 1,2–2,9 kat uzundur.
 
 rustgen'de sahnenin tamamı üç çizim komutu. three.js'in `BatchedMesh` ve `InstancedMesh`'i iskelet desteklemiyor, bu yüzden elle ayar sütunu da yok.
 
@@ -101,7 +101,7 @@ Okurken:
 - Tek makine, tek tarayıcı, 1–2 koşu; ölçerken başka uygulamalar açıktı.
 - v0.1–v0.3'te verilen süreler farklı bir kuralla ölçülmüştü, bu tabloyla karşılaştırılamaz. `bench/results/v03-*` içindeki three.js WebGPU gölge süreleri eksik çizim içerebilir (`bench/deney/RAPOR.md`).
 
-**Görüntü** three.js WebGPU ile eş: on sekiz deneme sahnesinde ortalama fark ≤ 0,055/255, 2/255'i aşan piksel en çok %0,006. Altı ton eğrisi üç sahnede ≤ 0,003/255.
+**Görüntü** three.js WebGPU ile eş: 23 deneme sahnesinde 2/255'i aşan piksel en çok %0,03 (500 karakter). Ortalama fark 21 sahnede ≤ 0,061/255; API sayfasının iki evresinde 0,55 ve 0,61, zeminde 1/255'lik yuvarlama farkı. Altı ton eğrisi üç sahnede ≤ 0,003/255.
 
 ![rustgen ile çizilmiş metal küreler](docs/gorsel/metal.png)
 
