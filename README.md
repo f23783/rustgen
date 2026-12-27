@@ -3,6 +3,7 @@
 three.js'in sahne modeli (Scene, Mesh, Material, Camera), Rust'ta ve GPU'nun yönettiği bir çiziciyle. Tarayıcıda WebGPU (wasm, gzip 650 KB, glTF okuyucusu dahil), masaüstünde Vulkan/Metal/DX12.
 Kullanıcı ayrı mesh'ler ekler; birleştirme, görünürlük testi ve yükleme motorun işidir.
 **JavaScript'ten** three.js adlarıyla kullanılır, çoğu sahnede yalnız `import` satırı değişir: [js/README.md](js/README.md).
+npm'de: [`npm install rustgen`](https://www.npmjs.com/package/rustgen) (TypeScript tipleri içinde).
 
 ```js
 import * as THREE from 'rustgen';
